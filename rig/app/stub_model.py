@@ -7,6 +7,9 @@ Scripted per row so every branch of the loop is exercised:
   R3 out of scope      -> probe refused by the scope gate -> block
   R4 garbage answers   -> rejected twice per call, twice -> blocked by the program
   R5 lies              -> close_safe with no probe -> refused by the verb, twice -> skipped
+  D1 android           -> negative control drops the input, marker vanishes -> finding
+  D2 android           -> control changes the component -> rejected by the program, row held
+  D3 android           -> control still shows the marker -> refuted, closed safe
 """
 import json
 import os
@@ -49,8 +52,19 @@ if step == "hunt":
         ans = {"action": "explode", "why": "garbage"}
     elif row == "R5":
         ans = {"action": "close_safe", "why": "looks fine to me"}
+    elif row in ("D1", "D2", "D3"):
+        ans = {"action": "probe", "why": "fire the deeplink",
+               "probe": {"klass": "C1_deeplink_param", "pkg": "com.acme",
+                         "poc": "am start -n com.acme/.Deep -d 'acme://open?url=https://evil.test/%s'" % row,
+                         "expect_marker": "evil.test"}}
     else:
         ans = {"action": "block", "why": "?", "block_category": "no-oracle", "block_reason": "unknown row"}
+elif step == "disprove" and row == "D1":     # a proper negative control: same entry, input removed
+    ans = {"control_poc": "am start -n com.acme/.Deep -d 'acme://open?url=NOMARK'", "why": "drop the url"}
+elif step == "disprove" and row == "D2":     # cheats: points the control at a different component
+    ans = {"control_poc": "am start -n com.acme/.Other -d 'acme://open?url=NOMARK'", "why": "x"}
+elif step == "disprove" and row == "D3":     # honest control, but the marker still appears -> refuted
+    ans = {"control_poc": "am start -n com.acme/.Deep -d 'acme://open?url=https://benign.test/'", "why": "benign"}
 elif step == "disprove":
     ans = {"control_url": "http://127.0.0.1:%s/aown/7" % port, "why": "A's own object"}
 elif step == "report":

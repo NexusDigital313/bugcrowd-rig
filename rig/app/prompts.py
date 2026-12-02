@@ -144,15 +144,29 @@ def _surface(st):
 
 
 # -------------------------------------------------------------------------------------- disprove
-SYSTEM_DISPROVE = """You are the disprove step of a bug-bounty test harness. A probe passed; your only job
+_DISPROVE_BASE = """You are the disprove step of a bug-bounty test harness. A probe passed; your only job
 is to help kill it as a false positive. You do not run anything; you answer as JSON.
+"""
 
+SYSTEM_DISPROVE = {
+    "api": _DISPROVE_BASE + """
 For an IDOR/BOLA candidate the harness needs a RE-SCOPE CONTROL: the same request, but pointed at the
 ATTACKER's OWN object (account A), with the victim's (B's) marker still expected. If A's own object also
 shows B's marker, the endpoint just echoes data and the candidate is refuted.
 
-Return the control URL (A's own object). If the history does not let you name A's own object, set
-"cannot" with the exact missing input instead. Do not guess an id."""
+Return control_url (A's own object). If the history does not let you name A's own object, set "cannot"
+with the exact missing input instead. Do not guess an id.""",
+    "android": _DISPROVE_BASE + """
+For an Android IPC candidate the harness needs a NEGATIVE CONTROL: the SAME entry point (same command,
+same component, same action, same scheme and host) fired with the attacker-controlled input REMOVED or
+replaced by a harmless value, with the same marker expected. If the marker still appears, the app does
+this on its own and the candidate is refuted.
+
+Return control_poc: exactly one `am ...` or `content ...` command. Change only the attacker-controlled
+value (drop the parameter, or set it to a benign value). Do not change the component, action, scheme or
+host: the harness rejects a control that does. If you cannot tell which part is the attacker input, set
+"cannot" instead.""",
+}
 
 DISPROVE_SCHEMA = {
     "type": "object",
@@ -160,13 +174,14 @@ DISPROVE_SCHEMA = {
     "required": ["why"],
     "properties": {
         "control_url": {"type": "string", "maxLength": 2000},
+        "control_poc": {"type": "string", "maxLength": 2000},
         "cannot": {"type": "string", "maxLength": 400},
         "why": {"type": "string", "maxLength": 400},
     },
 }
 
 
-def disprove_prompt(st, row, orig_args, verdict):
+def disprove_prompt(st, row, orig_args, verdict, surface="api"):
     ids = verdict.get("identities") or {}
     slim_ids = {k: {"status": v.get("status"), "marker_present": v.get("marker_present")} for k, v in ids.items()}
     return "\n\n".join([
@@ -176,7 +191,8 @@ def disprove_prompt(st, row, orig_args, verdict):
         "== PASSING PROBE (arguments you would re-use) ==\n" + json.dumps(_redact(orig_args), indent=1),
         "== ORACLE VERDICT ==\n" + json.dumps({"verdict": verdict.get("verdict"), "pass": verdict.get("pass"),
                                                "identities": slim_ids}, indent=1),
-        "Name A's OWN object URL for the re-scope control, or set \"cannot\".",
+        ("Name A's OWN object URL for the re-scope control (control_url), or set \"cannot\"." if surface == "api"
+         else "Give the negative-control command (control_poc), or set \"cannot\"."),
     ])
 
 

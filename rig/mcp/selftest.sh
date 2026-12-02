@@ -205,6 +205,10 @@ if 'BLOCKME' in poc:
     json.dump({'tool':'stub-android','class':klass,'status':'BLOCKED','pass':False,'verdict':'BLOCKED',
                'blocker':'no adb device attached','echo_argv':argv}, open(os.path.join(d,'verdict.json'),'w'))
     print('BLOCKED: no device. bundle -> %s' % d); sys.exit(3)
+if 'NOMARK' in poc:   # a negative control: the entry ran, the marker did not appear
+    json.dump({'tool':'stub-android','class':klass,'status':'NOT-REPRODUCED','pass':False,'verdict':'NOT-REPRODUCED',
+               'marker_found':False,'echo_argv':argv}, open(os.path.join(d,'verdict.json'),'w'))
+    print('evidence bundle -> %s' % d); sys.exit(1)
 json.dump({'tool':'stub-android','class':klass,'status':'PASS','pass':True,'verdict':'PASS',
            'marker_found':True,'echo_argv':argv}, open(os.path.join(d,'verdict.json'),'w'))
 print('PASS: class=%s marker=True' % klass); print('evidence bundle -> %s' % d); sys.exit(0)
@@ -384,6 +388,25 @@ grep -q 'stub-android' "$TMP/$BA/verdict.json" 2>/dev/null && ok "android routed
 grep -q '"--class"' "$TMP/$BA/verdict.json" 2>/dev/null && ok "android oracle got --class (typed IPC arg)" || no "android argv missing --class"
 PFA="$(call hunt_propose_finding "$(printf '{"row":"A1","bundle":"%s"}' "$BA")")"
 [ "$(printf '%s' "$PFA" | field status)" = "CANDIDATE" ] && ok "android candidate opened from canonical bundle" || no "android propose: $PFA"
+echo "== android confirm: the negative control decides (2026-12-02) =="
+RRA="$(call hunt_probe '{"row":"A1","klass":"C9_provider_traversal","poc":"content read --uri content://x","label":"prov-repro","expect_marker":"secret"}')"
+REPA="$(printf '%s' "$RRA" | field bundle)"
+CNA="$(call hunt_confirm_finding "$(printf '{"row":"A1","candidate_bundle":"%s","reproduce_bundle":"%s"}' "$BA" "$REPA")")"
+[ -n "$(printf '%s' "$CNA" | field error)" ] && ok "android confirm with no control is refused" || no "android confirm took no control: $CNA"
+CBK="$(call hunt_probe '{"row":"A1","klass":"C9_provider_traversal","poc":"BLOCKME content read","label":"ctl-blocked","expect_marker":"secret"}')"
+CBKB="$(printf '%s' "$CBK" | field bundle)"
+CBC="$(call hunt_confirm_finding "$(printf '{"row":"A1","candidate_bundle":"%s","reproduce_bundle":"%s","control_bundle":"%s"}' "$BA" "$REPA" "$CBKB")")"
+case "$(printf '%s' "$CBC" | field error)" in *"did not run"*) ok "a blocked control is refused, not counted as a negative";; *) no "blocked control accepted: $CBC";; esac
+CPS="$(call hunt_probe '{"row":"A1","klass":"C9_provider_traversal","poc":"content read --uri content://x/benign","label":"ctl-still-passes","expect_marker":"secret"}')"
+CPSB="$(printf '%s' "$CPS" | field bundle)"
+CPR="$(call hunt_confirm_finding "$(printf '{"row":"A1","candidate_bundle":"%s","reproduce_bundle":"%s","control_bundle":"%s"}' "$BA" "$REPA" "$CPSB")")"
+[ "$(printf '%s' "$CPR" | field survived)" = false ] && ok "control that still passes -> refuted (closed safe)" || no "passing control not refuted: $CPR"
+# reopen as a fresh candidate, then a clean negative control -> survives
+PFA2="$(call hunt_propose_finding "$(printf '{"row":"A1","bundle":"%s"}' "$BA")")"
+CNM="$(call hunt_probe '{"row":"A1","klass":"C9_provider_traversal","poc":"content read --uri content://x/NOMARK","label":"ctl-clean","expect_marker":"secret"}')"
+CNMB="$(printf '%s' "$CNM" | field bundle)"
+CSV="$(call hunt_confirm_finding "$(printf '{"row":"A1","candidate_bundle":"%s","reproduce_bundle":"%s","control_bundle":"%s"}' "$BA" "$REPA" "$CNMB")")"
+[ "$(printf '%s' "$CSV" | field survived)" = true ] && ok "clean negative control -> survived" || no "clean control: $CSV"
 RAB="$(call hunt_probe '{"row":"A1","klass":"C9_provider_traversal","poc":"BLOCKME content read","label":"prov-nodev","expect_marker":"secret"}')"
 [ "$(printf '%s' "$RAB" | field blocked)" = true ] && ok "android no-device -> blocked + blocker (rc3, not a finding)" || no "android blocked path: $RAB"
 SA="$(call hunt_probe '{"row":"A1","klass":"C9_provider_traversal","poc":"am start","label":"host-oos","host":"oos-test.invalid","expect_marker":"secret"}')"

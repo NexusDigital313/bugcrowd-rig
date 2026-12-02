@@ -59,6 +59,41 @@ def _history_lines(entries, n=8):
     return lines
 
 
+def _entry(poc):
+    """The parts of an `am`/`content` command that name the entry point (not the attacker input)."""
+    import shlex
+    from urllib.parse import urlsplit
+    try:
+        t = shlex.split(poc)
+    except ValueError:
+        return None
+    if not t:
+        return None
+    ent = {"cmd": " ".join(t[:2])}
+    for flag in ("-n", "-a"):
+        if flag in t[:-1]:
+            ent[flag] = t[t.index(flag) + 1]
+    for flag in ("-d", "--uri"):
+        if flag in t[:-1]:
+            u = urlsplit(t[t.index(flag) + 1])
+            ent[flag] = (u.scheme, u.netloc)
+    ent["component"] = next((x for x in t[2:] if "/" in x and not x.startswith("-") and "://" not in x), None)
+    return ent
+
+
+def same_entry_problem(orig, ctrl):
+    """None if `ctrl` fires the same entry point as `orig` with different input; else why not."""
+    if ctrl.strip() == orig.strip():
+        return "identical to the passing probe"
+    a, b = _entry(orig), _entry(ctrl)
+    if a is None or b is None:
+        return "not a parseable single command"
+    for k, v in a.items():
+        if b.get(k) != v:
+            return "changes the entry point (%s: %r -> %r)" % (k, v, b.get(k))
+    return None
+
+
 class Runner:
     def __init__(self, st, budget, model=None, per_row=4, max_rows=None, dry_run=False):
         self.st = st
@@ -274,25 +309,17 @@ class Runner:
                     % (rid, rep.get("error") or rep.get("oracle_note")))
             self.skip.add(rid)
             return
-        if self.surface == "api":
-            try:
-                ans = M.ask("disprove:%s" % rid, P.SYSTEM_DISPROVE,
-                            P.disprove_prompt(self.st, row, base, verdict), P.DISPROVE_SCHEMA,
-                            self.budget, self.model, self.target)
-            except M.ModelError as e:
-                if "budget reached" in str(e):
-                    raise
-                ans = {"cannot": "model gave no usable control: %s" % e, "why": ""}
-            if not ans.get("control_url"):
-                self.block_candidate(rid, ans.get("cannot") or "no re-scope control URL for A's own object")
+        if self.surface in ("api", "android"):
+            ctrl_args, why = self._control(row, base, verdict)
+            if ctrl_args is None:
+                self.block_candidate(rid, why)
                 return
-            ctrl_args = dict(base)
-            ctrl_args["url"] = ans["control_url"]           # only the URL changes; marker + identities stay
-            ui.step("%s  disprove: re-scope control (A's own object)" % rid)
-            ctl = self._fire(rid, ctrl_args, "control", "disprove: control — " + ans.get("why", ""))
-            if not ctl.get("bundle"):
-                self.block_candidate(rid, "re-scope control produced no bundle (%s)"
-                                     % (ctl.get("error") or ctl.get("oracle_note")))
+            ui.step("%s  disprove: %s" % (rid, "re-scope control (A's own object)" if self.surface == "api"
+                                          else "negative control (attacker input removed)"))
+            ctl = self._fire(rid, ctrl_args, "control", "disprove: control — " + why)
+            if not ctl.get("bundle") or ctl.get("blocked"):
+                self.block_candidate(rid, "control did not run (%s)"
+                                     % (ctl.get("error") or ctl.get("blocker") or ctl.get("oracle_note")))
                 return
             confirm["control_bundle"] = ctl["bundle"]
         res = E.call("confirm_finding", confirm, self.vst)
@@ -305,6 +332,32 @@ class Runner:
             self.findings.append(rid)
         else:
             ui.note("%s  refuted, closed safe: %s" % (rid, "; ".join(res.get("refutations") or [])))
+
+    def _control(self, row, base, verdict):
+        """Ask the model for the control, then hold it to the same entry point. Returns (args, why) or
+        (None, reason). Only the URL (api) or the poc (android) may change; everything else is reused."""
+        rid = row["id"]
+        if self.surface == "android" and not base.get("poc"):
+            return None, "original probe used a companion/frida PoC; build the negative control by hand"
+        try:
+            ans = M.ask("disprove:%s" % rid, P.SYSTEM_DISPROVE[self.surface],
+                        P.disprove_prompt(self.st, row, base, verdict, self.surface), P.DISPROVE_SCHEMA,
+                        self.budget, self.model, self.target)
+        except M.ModelError as e:
+            if "budget reached" in str(e):
+                raise
+            return None, "model gave no usable control: %s" % e
+        key = "control_url" if self.surface == "api" else "control_poc"
+        val = (ans.get(key) or "").strip()
+        if not val:
+            return None, ans.get("cannot") or "no control proposed"
+        if self.surface == "android":
+            bad = same_entry_problem(base["poc"], val)
+            if bad:
+                return None, "proposed control rejected: %s" % bad
+        args = dict(base)
+        args["url" if self.surface == "api" else "poc"] = val
+        return args, ans.get("why", "")
 
     def block_candidate(self, rid, reason):
         """A CANDIDATE is held by the gate: block can't move it. Leave it, tell the human what's missing."""

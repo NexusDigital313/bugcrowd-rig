@@ -101,6 +101,27 @@ grep -q 'Severity (harness floor):\*\* P2' "$R" 2>/dev/null && ok "severity line
 grep -q 'Pre-submit triage' "$R" 2>/dev/null && ok "triage section appended" || no "no triage section"
 grep -q '## Not demonstrated' "$R" 2>/dev/null && ok "not-demonstrated section kept" || no "no not-demonstrated section"
 
+echo "== android: the negative control decides =="
+rig disarm >/dev/null
+export RIG_PROVE_ANDROID="$HERE/stub_android.py"
+cp -R "$ROOT/skills/android-oversecured-method" "$TMP/skills/"
+mkdir -p "$TMP/targets/droid"
+printf '127.0.0.1\n' > "$TMP/targets/droid/scope.txt"
+LA="$TMP/targets/droid/LEDGER-android.tsv"
+printf 'id\tsurface\ttarget\ttechnique\tactor\tstatus\tresult\tevidence\n' > "$LA"
+for r in D1 D2 D3; do printf '%s\tandroid\tacme://open\tC1\t[Claude]\tOPEN\t\t-\n' "$r" >> "$LA"; done
+astatus(){ awk -F'\t' -v id="$1" '$1==id{print $6}' "$LA"; }
+rig arm droid >/dev/null && rig method android-oversecured-method >/dev/null && rig begin --no-run >/dev/null
+if ! command -v adb >/dev/null 2>&1; then
+  rig run >/dev/null 2>&1; [ $? -eq 2 ] && ok "android run refuses with no adb device" || no "android run went ahead with no device"
+fi
+OUT="$(rig run --no-device-check --max-calls 20 2>&1)"
+printf '%s\n' "$OUT" | sed 's/^/    | /'
+[ "$(astatus D1)" = "CLOSED-finding" ] && ok "D1: marker vanished without the input -> finding" || no "D1 is $(astatus D1)"
+[ "$(astatus D2)" = "CANDIDATE" ] && ok "D2: control that changes the component rejected; row held for you" || no "D2 is $(astatus D2)"
+printf '%s' "$OUT" | grep -q 'changes the entry point' && ok "D2 rejection names the reason" || no "D2 reason missing"
+[ "$(astatus D3)" = "CLOSED-safe" ] && ok "D3: marker without the input -> refuted, closed safe" || no "D3 is $(astatus D3)"
+
 echo "== disarm =="
 rig disarm >/dev/null && rig status | grep -q DISARMED && ok "disarm -> DISARMED" || no "disarm failed"
 

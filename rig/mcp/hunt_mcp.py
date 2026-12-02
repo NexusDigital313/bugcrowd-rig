@@ -1115,6 +1115,12 @@ def vrt_rating(surface, cand, chain_proven):
     return out
 
 
+def _did_not_run(v):
+    """A bundle that records a blocked / unrun oracle (no device, no companion) is not a negative."""
+    return (str(v.get("status", "")).upper() == "BLOCKED" or str(v.get("verdict", "")).upper() == "BLOCKED"
+            or bool(v.get("blocker")))
+
+
 def verb_confirm_finding(args, st):
     """§3.4 gate: promote a CANDIDATE to a finding ONLY if it survives the adversarial pass, judged
     from ARTIFACTS, not claims. Requires an independent reproduce bundle (pass==true, same surface)
@@ -1164,6 +1170,28 @@ def verb_confirm_finding(args, st):
             refutations.append("re-scope control did NOT clear: A's own object still showed B's marker "
                                "(marker_present=%r) — likely a benign echo/re-scope, not cross-user access"
                                % a_ident.get("marker_present"))
+    elif surface == "android":
+        # Negative control (2026-12-02): the same entry point fired with the attacker-controlled input
+        # removed or replaced by a benign value. If the proof marker STILL appears, the app does that on
+        # its own (or the marker is generic) and the candidate is refuted. A control that did not RUN
+        # (no device, blocked) proves nothing either way: refuse, leaving the row CANDIDATE.
+        if not ctrl_rel:
+            return {"error": "android confirm needs a 'control_bundle': fire the SAME entry point with the "
+                             "attacker-controlled input removed or set to a benign value. It clears iff that "
+                             "control does NOT pass (the marker needs the attacker input)."}
+        ctrl, err = _read_verdict(ctrl_rel)
+        if err:
+            return {"error": "control: " + err}
+        if _did_not_run(ctrl):
+            return {"error": "control bundle %s did not run (%s) — it proves nothing. Re-fire it with the "
+                             "device attached; the row stays CANDIDATE." % (ctrl_rel, ctrl.get("blocker")
+                                                                            or ctrl.get("verdict"))}
+        control_cleared = ctrl.get("pass") is False
+        checks.append({"name": "negative control (same entry, attacker input removed: marker must vanish)",
+                       "bundle": ctrl_rel, "cleared": control_cleared})
+        if not control_cleared:
+            refutations.append("negative control PASSED: the marker appears without the attacker input — "
+                               "the app does this on its own, not because of the injected value")
     else:
         checks.append({"name": "per-surface controls (reproduce-only for %s — richer controls are a "
                                 "planned refinement)" % surface, "bundle": None, "cleared": True})
@@ -1254,8 +1282,10 @@ VERBS = {
                              "adversarial disprove pass via hunt_confirm_finding. The oracle decides candidacy, not you."),
     "hunt_confirm_finding": (verb_confirm_finding, "§3.4 adversarial verify gate: promote a CANDIDATE to a finding "
                              "ONLY if it survives an independent disprove pass, judged from ARTIFACTS. Needs a "
-                             "reproduce_bundle (fresh passing probe) and, for api/IDOR, a control_bundle (A's OWN "
-                             "object probed with B's marker — clears iff A's own data lacks B's marker). survived is "
+                             "reproduce_bundle (fresh passing probe) and a control_bundle for api (A's OWN "
+                             "object probed with B's marker — clears iff A's own data lacks B's marker) and android "
+                             "(same entry point, attacker input removed or benign — clears iff it does not pass; a "
+                             "blocked control is refused, not counted). survived is "
                              "derived here; a refuted candidate is auto-closed SAFE. You cannot assert survival. A "
                              "mechanical VRT severity floor is derived from the surface+verdict; an optional passing "
                              "chain_bundle raises it to the surface ceiling (the human sets final severity by impact)."),
@@ -1384,8 +1414,10 @@ def tool_schema():
                       "reproduce_bundle": {"type": "string",
                                            "description": "an INDEPENDENT fresh probe bundle reproducing the result (pass==true)"},
                       "control_bundle": {"type": "string",
-                                         "description": "api/IDOR only: a probe of A's OWN object with B's marker as "
-                                                        "expect_marker; clears iff A's own response lacks B's marker"},
+                                         "description": "api/IDOR: a probe of A's OWN object with B's marker as "
+                                                        "expect_marker; clears iff A's own response lacks B's marker. "
+                                                        "android: the same entry point with the attacker input removed "
+                                                        "or benign; clears iff it does NOT pass"},
                       "chain_bundle": {"type": "string",
                                        "description": "optional: an INDEPENDENT passing bundle proving escalation "
                                                       "(e.g. the IDOR primitive chained to ATO). Raises the derived "

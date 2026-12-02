@@ -51,10 +51,15 @@ candidate is refuted. The control clears **iff A's own response LACKS B's marker
 > fabricate a control, and do **not** confirm without one (the gate refuses an api confirm that has
 > no control bundle).
 
-**web / android.** Reproduce-only for now; richer per-surface controls (e.g. for web: the payload
-fires without the injection point; for android: the same IPC call from an unprivileged caller) are
-a planned refinement. Supply the `reproduce_bundle`; the gate clears the control slot for non-api
-surfaces.
+**android — the negative control (required).** Fire the **same entry point** (same component,
+same action/scheme) with the **attacker-controlled input removed or replaced by a benign value**, and
+the same `expect_marker`. If the marker still appears, the app produces it on its own — the injected
+value is not what drives it — and the candidate is refuted. The control clears **iff it does NOT pass**.
+A control that did not run (no device, blocked) is refused by the gate and the row stays CANDIDATE.
+→ `control_bundle`.
+
+**web.** Reproduce-only for now (a payload-fires-without-the-injection-point control is a planned
+refinement). Supply the `reproduce_bundle`; the gate clears the control slot.
 
 ### 3. Call the gate
 ```
