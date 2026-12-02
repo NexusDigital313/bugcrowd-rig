@@ -10,6 +10,7 @@
   rig report [--row ID]           draft reports from evidence + a skeptical triage pass
   rig disarm                      back to DISARMED
   rig ledger | rig log | rig methods | rig doctor
+  rig / rig console               interactive rig > prompt
 
 Only you advance the phase, because only you run these commands. The model never runs anything.
 """
@@ -56,10 +57,11 @@ def cmd_arm(a):
         sys.exit(2)
     st = S.save({"phase": "ARMED", "target": a.target, "method": None, "surface": None, "begin_ts": None})
     E.event(a.target, "ARM target=%s" % a.target)
-    print("%s · %s" % (ui.phase("ARMED"), a.target))
+    ui.setting("PHASE", ui.phase("ARMED"))
+    ui.setting("TARGET", a.target)
     if not _nonempty(os.path.join(E.target_dir(a.target), "scope.txt")):
         ui.warn("targets/%s/scope.txt is missing or empty — write it before `rig begin`." % a.target)
-    ui.note("next: rig method <%s>" % "|".join(E.METHODS))
+    ui.note("next: rig method <method>   (rig methods lists them)")
 
 
 def cmd_method(a):
@@ -78,7 +80,9 @@ def cmd_method(a):
     st.update(phase="METHOD", method=a.method, surface=surface)
     S.save(st)
     E.event(st["target"], "METHOD method=%s surface=%s" % (a.method, surface))
-    print("%s · %s · %s · %s" % (ui.phase("METHOD"), st["target"], a.method, surface))
+    ui.setting("PHASE", ui.phase("METHOD"))
+    ui.setting("METHOD", a.method)
+    ui.setting("SURFACE", surface)
     if not os.path.exists(os.path.join(E.REPO, _ledger_rel(st))):
         ui.warn("%s does not exist yet — seed it before `rig begin`." % _ledger_rel(st))
     ui.note("next: rig begin")
@@ -143,7 +147,7 @@ def cmd_begin(a):
         st.update(phase="RUNNING", begin_ts=time.strftime("%Y-%m-%dT%H:%M:%S"))
         S.save(st)
         E.event(st["target"], "BEGIN ledger=%s" % _ledger_rel(st))
-    print("%s · %s · %s" % (ui.phase("RUNNING"), st["target"], st["method"]))
+    ui.setting("PHASE", ui.phase("RUNNING") + ("  (resumed)" if resumed else ""))
     if a.no_run:
         ui.note("loop not started. Start it with: rig run")
         return
@@ -187,21 +191,24 @@ def _adb_device():
 
 
 def _print_summary(out):
-    ui.head("summary")
     t = out["tally"]
-    print("  " + "  ".join("%s %d" % (k, v) for k, v in sorted(t.items())))
-    print("  model calls %d (list-price equivalent $%.4f — billed to your plan, not charged)"
-          % (out["model_calls"], out["list_price_usd"]))
+    ui.section("Hunt summary")
+    ui.table(["Status", "Rows"], [[ui._c(ui.STATUS_COLOR.get(k, "0"), k), t[k]]
+                                  for k in ui.STATUS_ORDER if t.get(k)])
+    print("   " + ui.bar(t, 40))
+    print()
+    ui.info("model: %d calls · list-price equivalent $%.4f — billed to your plan, not charged"
+            % (out["model_calls"], out["list_price_usd"]))
     if out["findings"]:
         ui.good("new findings: %s  → rig release, then rig report" % ", ".join(out["findings"]))
     for rid, why in out["blocked"]:
-        ui.warn("BLOCKED %s — %s" % (rid, why))
+        ui.warn("BLOCKED %s — %s" % (rid, why[:90]))
     if out["candidates"]:
         ui.warn("CANDIDATE (needs you): %s" % ", ".join(out["candidates"]))
     if out["open"]:
-        ui.note("still open: %s  → rig run" % ", ".join(out["open"][:15]))
+        ui.info("still open: %s  → rig run" % ", ".join(out["open"][:15]))
     elif out["candidates"] or out["blocked"]:
-        ui.note("nothing more the program can do on its own; the rows above need you.")
+        ui.info("nothing more the program can do on its own; the rows above need you.")
     else:
         ui.good("ledger drained. rig release when ready.")
 
@@ -212,7 +219,7 @@ def cmd_release(a):
     st["phase"] = "REPORT"
     S.save(st)
     E.event(st["target"], "RELEASE")
-    print("%s · %s" % (ui.phase("REPORT"), st["target"]))
+    ui.setting("PHASE", ui.phase("REPORT"))
     ui.note("next: rig report")
 
 
@@ -235,34 +242,111 @@ def cmd_disarm(a):
     S.save(dict(S.DEFAULT))
     if st.get("target"):
         E.event(st["target"], "DISARM")
-    print(ui.phase("DISARMED"))
+    ui.setting("PHASE", ui.phase("DISARMED"))
 
 
 # ------------------------------------------------------------------------------ read-only commands
 def cmd_status(a):
     st = S.load()
-    print("%s · target %s · method %s · surface %s" % (ui.phase(st["phase"]), st.get("target") or "-",
-                                                        st.get("method") or "-", st.get("surface") or "-"))
+    if getattr(a, "banner", True):
+        ui.banner(len(E.METHODS), len(set(E.SURFACE.values())))
+    ui.section("Engagement")
+    rows = [["PHASE", ui.phase(st["phase"]), "who may advance it: you, by command"],
+            ["TARGET", st.get("target") or "-", "targets/<name>/ with scope.txt"],
+            ["METHOD", st.get("method") or "-", "the hunt method (rig methods)"],
+            ["SURFACE", st.get("surface") or "-", "ledger surface"]]
+    ledger_line = None
     if st.get("target") and st.get("surface"):
-        _, header, rows = E.ledger(S.verb_state(st))
+        _, header, lrows = E.ledger(S.verb_state(st))
         if header is None:
-            ui.note("no ledger at %s" % _ledger_rel(st))
+            rows.append(["LEDGER", "none", _ledger_rel(st)])
         else:
             tally = {}
-            for r in rows:
+            for r in lrows:
                 tally[r.get("status")] = tally.get(r.get("status"), 0) + 1
-            print("  ledger: " + ("  ".join("%s %d" % kv for kv in sorted(tally.items())) or "empty"))
+            rows.append(["LEDGER", "%d rows" % len(lrows), _ledger_rel(st)])
+            ledger_line = (tally, ui.legend(tally) if ui._TTY else ui.bar(tally))
         try:
             with open(os.path.join(E.STATE_DIR, "%s.probes.json" % st["target"])) as f:
                 pc = json.load(f)
             if pc.get("begin_ts") == st.get("begin_ts"):
-                print("  probes: %d / %d this engagement" % (pc.get("count", 0), E.H.PROBE_CAP))
+                rows.append(["PROBES", ui.meter(pc.get("count", 0), E.H.PROBE_CAP), "engagement rate cap"])
         except (OSError, ValueError):
             pass
     if st.get("target"):
         u = M.usage_summary(st["target"])
-        print("  model: %d calls · %d in / %d out tokens · list-price equivalent $%.4f"
-              % (u["calls"], u["tokens_in"], u["tokens_out"], u["list_price_usd"]))
+        rows.append(["MODEL", "%d calls" % u["calls"], "%s in / %s out tokens · list price $%.2f"
+                     % (_k(u["tokens_in"]), _k(u["tokens_out"]), u["list_price_usd"])])
+    ui.table(["Name", "Current Setting", "Description"], rows)
+    if ledger_line:
+        print("   " + ui.bar(ledger_line[0], 40) + ("   " + ledger_line[1] if ui._TTY else ""))
+        print()
+    nxt = {"DISARMED": "rig arm <target>", "ARMED": "rig method <method>", "METHOD": "rig scan  /  rig begin",
+           "RUNNING": "rig run", "REPORT": "rig report"}.get(st["phase"])
+    if nxt:
+        ui.info("next: " + ui.color("cyan", nxt))
+
+
+def _k(n):
+    return "%.1fk" % (n / 1000) if n >= 1000 else str(n)
+
+
+def cmd_console(a):
+    """An interactive `rig >` prompt that runs the same commands."""
+    import shlex
+    try:
+        import readline  # noqa: F401  (history + line editing)
+        hist = os.path.join(E.STATE_DIR, "console_history")
+        try:
+            readline.read_history_file(hist)
+        except OSError:
+            pass
+    except ImportError:
+        readline = None
+        hist = None
+    cmd_status(a)
+    print()
+    ui.info("type a command (status, arm, method, scan, begin, run, ledger, log, release, report, disarm), "
+            "help, or exit")
+    while True:
+        st = S.load()
+        tgt = st.get("target")
+        prompt = ui.color("bold", "rig") + (" (" + ui.color("red", tgt) + ":" + ui.phase(st["phase"]) + ")"
+                                            if tgt else "") + " > "
+        try:
+            line = input(prompt).strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+        if not line:
+            continue
+        if line in ("exit", "quit"):
+            break
+        if line in ("help", "?"):
+            line = "--help"
+        if line.startswith("rig "):
+            line = line[4:]
+        try:
+            argv = shlex.split(line)
+        except ValueError as e:
+            ui.err(str(e))
+            continue
+        if argv and argv[0] == "console":
+            continue
+        if argv and argv[0] == "status":
+            argv.append("--no-banner")
+        try:
+            main(argv)
+        except SystemExit:
+            pass
+        except KeyboardInterrupt:
+            print()
+    if readline and hist:
+        try:
+            os.makedirs(E.STATE_DIR, exist_ok=True)
+            readline.write_history_file(hist)
+        except OSError:
+            pass
 
 
 def cmd_ledger(a):
@@ -345,7 +429,10 @@ def main(argv=None):
         p.add_argument("--no-device-check", action="store_true",
                        help="android: run even with no adb device attached")
 
-    sub.add_parser("status", help="phase, target, ledger tally, usage").set_defaults(fn=cmd_status)
+    p = sub.add_parser("status", help="phase, target, ledger tally, usage")
+    p.add_argument("--no-banner", dest="banner", action="store_false")
+    p.set_defaults(fn=cmd_status)
+    sub.add_parser("console", help="interactive rig > prompt").set_defaults(fn=cmd_console)
     p = sub.add_parser("arm", help="pick the engagement target")
     p.add_argument("target")
     p.set_defaults(fn=cmd_arm)
@@ -383,6 +470,8 @@ def main(argv=None):
 
     a = ap.parse_args(argv)
     if not getattr(a, "fn", None):
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            return cmd_console(a)
         cmd_status(a)
         print()
         ap.print_help()

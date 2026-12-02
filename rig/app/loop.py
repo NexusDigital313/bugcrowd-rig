@@ -126,7 +126,7 @@ class Runner:
         return None
 
     def run(self):
-        ui.head("hunt · %s · %s · model budget %d calls" % (self.target, self.st["method"], self.budget.max_calls))
+        ui.head("hunt · %s · %s · up to %d model calls" % (self.target, self.st["method"], self.budget.max_calls))
         try:
             while True:
                 row = self.next_row()
@@ -185,12 +185,13 @@ class Runner:
             return
         schema = P.hunt_schema(self.surface)
         try:
-            ans = M.ask("hunt:%s" % rid, P.hunt_system(self.st), prompt, schema, self.budget, self.model, self.target)
+            with ui.thinking(rid):
+                ans = M.ask("hunt:%s" % rid, P.hunt_system(self.st), prompt, schema, self.budget, self.model, self.target)
         except M.ModelError as e:
             if "budget reached" in str(e):
                 raise
             n = self.strikes[rid] = self.strikes.get(rid, 0) + 1
-            ui.warn("%s  model answer rejected (%s)" % (rid, e))
+            ui.row(rid, "warn", "model answer rejected (%s)" % e)
             if n >= 2:
                 self.block(rid, "needs-human-step", "model gave no usable answer for this row twice; look at it by hand")
             return
@@ -207,7 +208,7 @@ class Runner:
                 self.refused(rid, "close_safe refused: " + res["error"])
         elif act == "static_fp":
             if not window:
-                ui.warn("%s  static_fp refused: no source window" % rid)
+                ui.row(rid, "warn", "static_fp refused: no source window")
                 return self.refused(rid, "static_fp refused: no source window for this row")
             res = E.call("static_close", {"row": rid, "disposition": "static-FP", "note": why}, self.vst)
             self._report(rid, "static_fp", res, why)
@@ -225,7 +226,7 @@ class Runner:
         _log_probe(self.target, {"kind": "note", "row": rid, "text": text})
         n = self.strikes[rid] = self.strikes.get(rid, 0) + 1
         if n >= 2:
-            ui.warn("%s  skipped this run after repeated refused actions" % rid)
+            ui.row(rid, "warn", "skipped this run after repeated refused actions")
             self.skip.add(rid)
 
     def probe(self, row, model_args, why, n):
@@ -246,9 +247,9 @@ class Runner:
         elif res.get("passed") and res.get("bundle"):
             pf = E.call("propose_finding", {"row": rid, "bundle": res["bundle"]}, self.vst)
             if pf.get("error"):
-                ui.warn("%s  propose refused: %s" % (rid, pf["error"]))
+                ui.row(rid, "warn", "propose refused: %s" % pf["error"])
             else:
-                ui.good("%s  CANDIDATE — disprove pass next" % rid)
+                ui.row(rid, "cand", "candidate — disprove pass next")
 
     def exhausted(self, row, probes):
         rid = row["id"]
@@ -279,7 +280,7 @@ class Runner:
         res = E.call("enumerate", {"candidates": [{"id": rid, "where": nr.get("where", ""),
                                                    "technique": nr.get("technique", "")}]}, self.vst)
         if rid in (res.get("seeded") or []):
-            ui.note("%s  new row %s: %s" % (parent, rid, nr.get("technique", "")))
+            ui.row(parent, "new", "%s: %s" % (rid, nr.get("technique", "")))
 
     # ------------------------------------------------------------------ disprove (§3.4)
     def disprove(self, row):
@@ -287,13 +288,13 @@ class Runner:
         cand_rel = (row.get("evidence") or "").strip()
         verdict, err = E.read_verdict(cand_rel)
         if err:
-            ui.warn("%s  candidate bundle unreadable: %s — left as CANDIDATE" % (rid, err))
+            ui.row(rid, "warn", "candidate bundle unreadable: %s — left as CANDIDATE" % err)
             self.skip.add(rid)
             return
         orig = next((e for e in reversed(probelog(self.target, rid))
                      if e.get("kind") == "probe" and e.get("bundle") == cand_rel), None)
         if orig is None:
-            ui.warn("%s  CANDIDATE from outside the program (no recorded arguments) — confirm it by hand" % rid)
+            ui.row(rid, "warn", "CANDIDATE from outside the program (no recorded arguments) — confirm it by hand")
             self.skip.add(rid)
             return
         if self.dry_run:
@@ -301,7 +302,7 @@ class Runner:
                 rid, " + re-scope control" if self.surface == "api" else ""))
             return
         base = {k: v for k, v in orig["args"].items() if k not in ("row", "label")}
-        ui.step("%s  disprove: independent reproduction" % rid)
+        ui.row(rid, "verify", "independent reproduction")
         rep = self._fire(rid, dict(base), "reproduce", "disprove: reproduce")
         confirm = {"row": rid, "candidate_bundle": cand_rel, "reproduce_bundle": rep.get("bundle") or ""}
         if not rep.get("bundle"):
@@ -314,7 +315,7 @@ class Runner:
             if ctrl_args is None:
                 self.block_candidate(rid, why)
                 return
-            ui.step("%s  disprove: %s" % (rid, "re-scope control (A's own object)" if self.surface == "api"
+            ui.row(rid, "verify", "%s" % ( "re-scope control (A's own object)" if self.surface == "api"
                                           else "negative control (attacker input removed)"))
             ctl = self._fire(rid, ctrl_args, "control", "disprove: control — " + why)
             if not ctl.get("bundle") or ctl.get("blocked"):
@@ -324,14 +325,14 @@ class Runner:
             confirm["control_bundle"] = ctl["bundle"]
         res = E.call("confirm_finding", confirm, self.vst)
         if res.get("error"):
-            ui.warn("%s  confirm refused: %s" % (rid, res["error"]))
+            ui.row(rid, "warn", "confirm refused: %s" % res["error"])
             self.skip.add(rid)
         elif res.get("survived"):
             sev = (res.get("vrt") or {}).get("severity")
-            ui.good("%s  FINDING survived the disprove pass — %s floor (%s)" % (rid, sev, res.get("verdict")))
+            ui.row(rid, "find", "survived the disprove pass — %s floor (%s)" % (sev, res.get("verdict")))
             self.findings.append(rid)
         else:
-            ui.note("%s  refuted, closed safe: %s" % (rid, "; ".join(res.get("refutations") or [])))
+            ui.row(rid, "refute", "refuted, closed safe: %s" % "; ".join(res.get("refutations") or []))
 
     def _control(self, row, base, verdict):
         """Ask the model for the control, then hold it to the same entry point. Returns (args, why) or
@@ -340,7 +341,8 @@ class Runner:
         if self.surface == "android" and not base.get("poc"):
             return None, "original probe used a companion/frida PoC; build the negative control by hand"
         try:
-            ans = M.ask("disprove:%s" % rid, P.SYSTEM_DISPROVE[self.surface],
+            with ui.thinking(rid):
+                ans = M.ask("disprove:%s" % rid, P.SYSTEM_DISPROVE[self.surface],
                         P.disprove_prompt(self.st, row, base, verdict, self.surface), P.DISPROVE_SCHEMA,
                         self.budget, self.model, self.target)
         except M.ModelError as e:
@@ -363,7 +365,7 @@ class Runner:
         """A CANDIDATE is held by the gate: block can't move it. Leave it, tell the human what's missing."""
         _log_probe(self.target, {"kind": "note", "row": rid, "text": "disprove blocked: " + reason})
         E.event(self.target, "DISPROVE-HELD row=%s reason=%s" % (rid, reason[:120]))
-        ui.warn("%s  disprove needs you: %s (row stays CANDIDATE)" % (rid, reason))
+        ui.row(rid, "warn", "disprove needs you: %s (row stays CANDIDATE)" % reason)
         self.skip.add(rid)
 
     def _fire(self, rid, args, tag, why):
@@ -377,21 +379,24 @@ class Runner:
     # ------------------------------------------------------------------ output
     def _report(self, rid, act, res, why, where=None):
         if res.get("error"):
-            ui.warn("%s  %s refused: %s" % (rid, act, res["error"]))
+            ui.row(rid, "warn", "%s refused: %s" % (act, res["error"]))
             return
         if act == "probe":
             if res.get("scope_refused"):
-                ui.warn("%s  probe SCOPE-REFUSED  %s" % (rid, where or ""))
+                ui.row(rid, "scope", "SCOPE-REFUSED  %s" % (where or ""))
             elif res.get("bad_input"):
-                ui.warn("%s  probe bad input  %s" % (rid, where or ""))
+                ui.row(rid, "bad", "bad input  %s" % (where or ""))
             elif res.get("blocked"):
-                ui.warn("%s  probe blocked: %s" % (rid, res.get("blocker")))
+                ui.row(rid, "block", "probe blocked: %s" % res.get("blocker"))
             else:
-                mark = "PASS" if res.get("passed") else "no"
-                ui.step("%s  probe %s → %s (%s)  [%s/%s]" % (rid, where or "", mark, res.get("verdict"),
-                                                         res.get("probe_count"), res.get("cap")))
+                passed = res.get("passed")
+                verdict = str(res.get("verdict") or "")
+                ui.row(rid, "pass" if passed else "probe", "%s  %s %s  %s" % (
+                    (where or "")[:60], ui.color("dim", "→"),
+                    ui.color("green", verdict[:70]) if passed else ui.color("dim", verdict[:70]),
+                    ui.color("dim", "[%s/%s]" % (res.get("probe_count"), res.get("cap")))))
         else:
-            ui.step("%s  %s — %s" % (rid, act, why))
+            ui.row(rid, {"close_safe": "safe", "static_fp": "safe", "block": "block"}.get(act, "note"), "%s — %s" % (act, why))
 
     def summary(self):
         _, header, rows = E.ledger(self.vst)
