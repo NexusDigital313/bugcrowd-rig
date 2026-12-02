@@ -1,0 +1,9 @@
+#!/bin/sh
+# rig — the hunter rig as a program. Symlink this onto your PATH:  ln -s "$PWD/bin/rig" ~/bin/rig
+SELF="$0"
+while [ -L "$SELF" ]; do
+  L="$(readlink "$SELF")"
+  case "$L" in /*) SELF="$L";; *) SELF="$(dirname "$SELF")/$L";; esac
+done
+ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
+PYTHONPATH="$ROOT/rig${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m app "$@"

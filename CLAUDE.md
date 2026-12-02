@@ -22,6 +22,11 @@ Code skills in `~/.claude/skills/`; per-target work lives here under `targets/`.
 5. **Triage/validate** — reproduce cleanly; capture impact.
 6. **Report** — impact-first, exact repro, root cause + fix; one class per report; rank via VRT.
 
+## Program mode: `rig` (preferred)
+`bin/rig` runs a hunt as a terminal program: plain code drives, Claude is called through `claude -p`
+with no tools for one decision at a time. Same verbs, oracles, ledger and verify gate as below, none of
+the hooks. See `rig/app/README.md`. Test: `sh rig/app/selftest.sh`.
+
 ## The phase machine (how a hunt actually runs)
 Only jacob advances an engagement, by typing slash commands; the model never does:
 `/arm <target>` → `/hunt` → `/method <skill>` → `/begin` (RUNNING = green) → `/release` → `/disarm`.
