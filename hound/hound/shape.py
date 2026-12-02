@@ -1,0 +1,147 @@
+"""shape — turn raw traffic into a map: endpoint templates, object ids, who owns what, markers.
+
+Everything here is deterministic. The map is what the tests run on and what ranking reads.
+"""
+import json
+import re
+from urllib.parse import parse_qsl, urlsplit
+
+_INT = re.compile(r"^\d+$")
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+_HEX = re.compile(r"^[0-9a-f]{8,}$", re.I)
+_TOKEN = re.compile(r"^(?=.*\d)(?=.*[A-Za-z])[A-Za-z0-9_\-]{16,}$")
+_EMAIL = re.compile(r"^[^@\s/]+@[^@\s/]+\.[a-z]{2,}$", re.I)
+EMAIL_IN = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+ID_KEY = re.compile(r"(^id$|_id$|Id$|^uuid$|_uuid$|Uuid$|^guid$)")
+STATIC = re.compile(r"\.(js|css|png|jpe?g|gif|svg|ico|woff2?|ttf|map|webp|mp4)$", re.I)
+NOISE = {"true", "false", "null", "none", "ok", "success", "error", "active", "pending", "enabled", "disabled"}
+
+
+def seg_kind(seg):
+    if _INT.match(seg):
+        return "int"
+    if _UUID.match(seg):
+        return "uuid"
+    if _EMAIL.match(seg):
+        return "email"
+    if _HEX.match(seg):
+        return "hex"
+    if _TOKEN.match(seg):
+        return "token"
+    return None
+
+
+def template(method, url):
+    """'GET api.x.com /users/{int}/orders' — the endpoint, with object ids abstracted."""
+    p = urlsplit(url)
+    segs = [s for s in p.path.split("/") if s]
+    out = []
+    for s in segs:
+        k = seg_kind(s)
+        out.append("{%s}" % k if k else s)
+    return "%s %s /%s" % (method.upper(), (p.hostname or "").lower(), "/".join(out))
+
+
+def is_static(url):
+    return bool(STATIC.search(urlsplit(url).path))
+
+
+def request_ids(url, body=None):
+    """Object-id values a request names: id-like path segments, id-ish query params, id keys in a JSON body.
+    Returns [(where, key, value, kind)]."""
+    p = urlsplit(url)
+    out = []
+    for i, s in enumerate([s for s in p.path.split("/") if s]):
+        k = seg_kind(s)
+        if k:
+            out.append(("path", i, s, k))
+    for key, val in parse_qsl(p.query, keep_blank_values=False):
+        k = seg_kind(val)
+        if k or ID_KEY.search(key):
+            out.append(("query", key, val, k or "param"))
+    for key, val in _json_items(body):
+        if ID_KEY.search(key) and isinstance(val, (str, int)) and not isinstance(val, bool):
+            out.append(("body", key, str(val), seg_kind(str(val)) or "param"))
+    return out
+
+
+def _json_items(text):
+    if not text:
+        return []
+    try:
+        obj = json.loads(text)
+    except (ValueError, TypeError):
+        return []
+    out = []
+
+    def walk(o, key=""):
+        if isinstance(o, dict):
+            for k, v in o.items():
+                walk(v, k)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v, key)
+        else:
+            out.append((key, o))
+    walk(obj)
+    return out
+
+
+def leaves(text):
+    """Distinctive values in a response: JSON leaf strings/numbers, plus emails anywhere. Lowercased strings."""
+    vals = set()
+    items = _json_items(text)
+    if items:
+        for _k, v in items:
+            if isinstance(v, bool) or v is None:
+                continue
+            s = str(v).strip()
+            if isinstance(v, (int, float)):
+                if len(s) >= 3:
+                    vals.add(s)
+            elif 4 <= len(s) <= 200 and s.lower() not in NOISE:
+                vals.add(s.lower())
+    for m in EMAIL_IN.findall(text or ""):
+        vals.add(m.lower())
+    return vals
+
+
+def response_ids(text):
+    """Id values a response hands out (values of id-like keys)."""
+    return {str(v) for k, v in _json_items(text) if ID_KEY.search(k) and isinstance(v, (str, int))
+            and not isinstance(v, bool)}
+
+
+def similarity(a, b):
+    if not a and not b:
+        return 1.0
+    if not a or not b:
+        return 0.0
+    return len(a & b) / len(a | b)
+
+
+def has_pii(values):
+    return any(EMAIL_IN.fullmatch(v) or re.fullmatch(r"\+?\d[\d \-]{8,}\d", v) for v in values)
+
+
+# ------------------------------------------------------------------ ownership + fingerprints
+def build_index(con):
+    """Per identity: the id values in its traffic, its corpus of response values, and its fingerprint
+    (values from responses to id-less 'who am I' endpoints such as /me, /profile, /account)."""
+    idx = {}
+    for r in con.execute("SELECT identity, url, req_body, resp_body, template FROM requests"):
+        who = r["identity"] or "anon"
+        e = idx.setdefault(who, {"ids": set(), "corpus": set(), "fingerprint": set()})
+        for _w, _k, v, _kind in request_ids(r["url"], r["req_body"]):
+            e["ids"].add(v)
+        e["ids"] |= response_ids(r["resp_body"])
+        lv = leaves(r["resp_body"])
+        e["corpus"] |= lv
+        if not any("{" in s for s in r["template"].split(" ", 2)[2].split("/")) and \
+                re.search(r"/(me|self|profile|account|user|whoami|session)(/|$)", r["template"], re.I):
+            e["fingerprint"] |= lv
+    return idx
+
+
+def owned_by(idx, value):
+    return sorted(w for w, e in idx.items() if value in e["ids"])

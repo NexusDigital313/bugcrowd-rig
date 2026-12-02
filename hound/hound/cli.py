@@ -1,0 +1,378 @@
+"""hound — find access-control bugs from your own traffic, hunt what changed, learn from triage.
+
+  hound init <program> --scope HOST [--scope HOST ...] [--oos HOST ...]
+  hound use <program>                    select a program
+  hound import <file.har> --as <account> traffic captured while logged in as that test account
+  hound id [list | set <account> --header 'K: V' --marker VALUE]
+  hound map [--new]                      endpoints ranked by expected payout
+  hound authz [--only TEXT] [--no-unauth] replay as every other account + no creds; flag leaks
+  hound findings                         candidates / confirmed / refuted / reported
+  hound verify <id|all>                  rerun twice + own-object control
+  hound report <id>                      draft + pre-submit check (the only model calls)
+  hound outcome <id> <accepted|duplicate|na|informative|downgraded|won't-fix> [--payout N]
+  hound js | hound snap [label] | hound diff   change radar
+  hound stats | hound log | hound status | hound   (console)
+"""
+import argparse
+import json
+import os
+import shlex
+import sys
+
+from . import authz, db, diff, net, rank, report, scope, ui
+from . import ingest as ING
+
+
+def _con():
+    return db.connect()
+
+
+def cmd_init(a):
+    d = os.path.join(db.programs_dir(), a.program)
+    os.makedirs(d, exist_ok=True)
+    for name, vals in (("scope.txt", a.scope), ("oos.txt", a.oos)):
+        p = os.path.join(d, name)
+        if vals or not os.path.exists(p):
+            with open(p, "a") as f:
+                for v in vals or []:
+                    f.write(v + "\n")
+    db.set_current(a.program)
+    db.connect().close()
+    ui.setting("PROGRAM", a.program)
+    ui.setting("SCOPE", ", ".join(a.scope) if a.scope else "(empty — edit %s)" % os.path.join(d, "scope.txt"))
+    ui.info("next: capture traffic per test account (browser DevTools → Save as HAR, or "
+            "mitmdump --set hardump=alice.har), then: hound import alice.har --as alice")
+
+
+def cmd_use(a):
+    if not os.path.isdir(os.path.join(db.programs_dir(), a.program)):
+        ui.err("no program %s (hound init)" % a.program)
+        sys.exit(2)
+    db.set_current(a.program)
+    ui.setting("PROGRAM", a.program)
+
+
+def cmd_import(a):
+    kept, skipped, creds = ING.import_har(a.file, a.as_)
+    ui.good("%d requests imported as %s" % (kept, ui.c("bold", a.as_)))
+    if skipped:
+        ui.warn("%d out-of-scope requests skipped" % skipped)
+    if creds:
+        ui.info("credentials for %s taken from the capture: %s (stored 0600, never printed)"
+                % (a.as_, ", ".join(creds)))
+    elif a.as_ != "anon":
+        ui.warn("no auth headers found for %s — set them: hound id set %s --header 'Authorization: ...'"
+                % (a.as_, a.as_))
+
+
+def cmd_id(a):
+    ids = db.identities()
+    if a.action == "set":
+        cur = ids.setdefault(a.name, {"headers": {}, "markers": []})
+        for h in a.header or []:
+            k, _, v = h.partition(":")
+            cur["headers"][k.strip()] = v.strip()
+            cur["pinned"] = True
+        for m in a.marker or []:
+            if m not in cur["markers"]:
+                cur["markers"].append(m)
+        db.save_identities(ids)
+        ui.setting("ACCOUNT", a.name)
+    ui.section("Accounts")
+    ui.table(["Name", "Auth headers", "Markers"],
+             [[n, ", ".join(sorted(v.get("headers") or {})) or ui.c("yellow", "none"), len(v.get("markers") or [])]
+              for n, v in sorted(ids.items())])
+
+
+def cmd_map(a):
+    con = _con()
+    new = diff.new_templates(con)
+    eps = rank.endpoints(con, new)
+    if a.new:
+        eps = [e for e in eps if e["template"] in new]
+    ui.section("Endpoints by expected value")
+    ui.table(["Score", "Endpoint", "Seen as", "Why"],
+             [[ui.c("bold", e["score"]), e["template"] + (ui.c("cyan", "  NEW") if e["template"] in new else ""),
+               ",".join(e["identities"]), " ".join(e["why"])] for e in eps[: a.limit]])
+    ui.info("%d endpoints · %d new since last snap" % (len(eps), len(new)))
+
+
+def _client(a):
+    return net.Client(rate=getattr(a, "rate", None) or net.RATE)
+
+
+def _emit(kind, where, msg):
+    if kind in ("BOLA", "BROKEN-AUTH"):
+        ui.good("%s  %s  %s" % (ui.verdict(kind), where, msg))
+    elif kind == "SAME-RESPONSE":
+        ui.warn("%s  %s  %s" % (ui.verdict(kind), where, msg))
+    elif kind in ("refused", "skip"):
+        ui.bad("%s  %s" % (where, msg))
+    elif kind in ("DENIED", "DIFFERENT"):
+        print(ui.c("dim", "[*] %-13s %s  %s" % (kind, where, msg)))
+    else:
+        ui.info("%s  %s" % (where, msg))
+
+
+def cmd_authz(a):
+    con = _con()
+    ids = db.identities()
+    with_creds = [n for n, v in ids.items() if v.get("headers")]
+    if not with_creds:
+        ui.err("no account has credentials — import a HAR per account (hound import x.har --as alice)")
+        sys.exit(2)
+    if len(with_creds) < 2:
+        ui.warn("only one account (%s): testing no-credential access only. Import a second account for "
+                "cross-account (BOLA) tests." % with_creds[0])
+    allow = set(json.load(open(_aw_path())) if os.path.exists(_aw_path()) else [])
+    ui.info("differential authz · accounts %s · rate %.1f/s · cap %d requests"
+            % (", ".join(with_creds), net.RATE, net.CAP))
+    client = _client(a)
+    res = authz.run(con, client, only=a.only, unauth=not a.no_unauth, allow_write=allow, on_event=_emit)
+    found = [x for x in res if x[3] in ("BOLA", "BROKEN-AUTH")]
+    print()
+    ui.info("%d comparisons · %d requests sent" % (len(res), client.sent))
+    (ui.good if found else ui.info)("%d candidate%s → hound verify all" % (len(found), "" if len(found) == 1 else "s"))
+
+
+def _aw_path():
+    return os.path.join(db.pdir(), "allow_write.json")
+
+
+def cmd_allow_write(a):
+    p = _aw_path()
+    cur = set(json.load(open(p))) if os.path.exists(p) else set()
+    cur.add(a.template)
+    with open(p, "w") as f:
+        json.dump(sorted(cur), f, indent=1)
+    ui.warn("state-changing replays allowed on: %s — only against objects your own test accounts own" % a.template)
+
+
+def cmd_findings(a):
+    con = _con()
+    rows = con.execute("SELECT * FROM findings ORDER BY id").fetchall()
+    ui.section("Findings")
+    if not rows:
+        ui.info("none yet — hound authz")
+        return
+    ui.table(["Id", "Status", "Kind", "Sev", "Endpoint", "Owner → actor", "Outcome"],
+             [[r["id"], ui.verdict(r["status"]), ui.verdict(r["kind"]), r["severity"], r["template"],
+               "%s → %s" % (r["owner"], r["actor"]), r["outcome"] or "-"] for r in rows])
+
+
+def cmd_verify(a):
+    con = _con()
+    ids = [r["id"] for r in con.execute("SELECT id FROM findings WHERE status='candidate'")] if a.id == "all" \
+        else [int(a.id)]
+    if not ids:
+        ui.info("no candidates to verify")
+        return
+    client = _client(a)
+    for fid in ids:
+        ui.info("finding %d" % fid)
+        try:
+            status, checks = authz.verify(con, client, fid, on_event=_emit)
+        except net.Refused as e:
+            ui.bad(str(e))
+            continue
+        for ch in checks or []:
+            mark = {True: ui.c("green", "pass"), False: ui.c("red", "FAIL"), None: ui.c("yellow", "n/a ")}[ch["pass"]]
+            print("      %s  %s%s" % (mark, ch["check"], ("  — " + ch["note"]) if ch.get("note") else ""))
+        (ui.good if status == "confirmed" else ui.warn if status == "candidate" else ui.bad)(
+            "finding %d → %s" % (fid, ui.verdict(status)))
+
+
+def cmd_report(a):
+    con = _con()
+    try:
+        path, outcome, fl, cost = report.draft(con, int(a.id), a.model)
+    except report.llm.LLMError as e:
+        ui.err(str(e))
+        sys.exit(1)
+    ui.good("draft: %s" % path)
+    (ui.good if outcome == "accepted" else ui.warn)("pre-submit check: likely %s" % outcome)
+    for x in fl:
+        ui.warn(x)
+    ui.info("2 model calls · list-price equivalent $%.4f (billed to your plan)" % cost)
+
+
+def cmd_outcome(a):
+    con = _con()
+    report.record_outcome(con, int(a.id), a.outcome, a.payout)
+    ui.setting("OUTCOME", "%s → %s%s" % (a.id, a.outcome, (" ($%g)" % a.payout) if a.payout else ""))
+
+
+def cmd_stats(a):
+    st, paid = report.stats()
+    ui.section("Your triage history (all programs)")
+    if not st:
+        ui.info("no outcomes yet — after triage: hound outcome <id> accepted --payout 500")
+        return
+    rows = []
+    for kind, oc in sorted(st.items()):
+        total = sum(oc.values())
+        acc = oc.get("accepted", 0)
+        rows.append([kind, total, "%d%%" % round(100 * acc / total), ", ".join("%s %d" % kv for kv in sorted(oc.items()))])
+    ui.table(["Class", "Reported", "Accepted", "Outcomes"], rows)
+    ui.info("total paid: $%g" % paid)
+
+
+def cmd_js(a):
+    con = _con()
+    ch = diff.js_refresh(con, _client(a), on_event=_emit)
+    for u, n, added in ch:
+        for e in added:
+            ui.good("new in %s: %s" % (u.rsplit("/", 1)[-1], e))
+    ui.info("%d JS file%s changed" % (len(ch), "" if len(ch) == 1 else "s"))
+
+
+def cmd_snap(a):
+    sid, n = diff.snapshot(_con(), a.label or "")
+    ui.good("snapshot %d · %d items" % (sid, n))
+
+
+def cmd_diff(a):
+    sid, items = diff.new_since_last(_con())
+    if sid is None:
+        ui.info("no snapshot yet — hound snap")
+        return
+    ui.section("New since snapshot %d" % sid)
+    if not items:
+        ui.info("nothing new")
+        return
+    ui.table(["Source", "Endpoint"], [[k, v] for k, v in items])
+
+
+def cmd_log(a):
+    for r in list(_con().execute("SELECT ts, text FROM events ORDER BY rowid DESC LIMIT ?", (a.n,)))[::-1]:
+        print(ui.c("dim", r["ts"]) + "  " + r["text"])
+
+
+def cmd_status(a):
+    st, paid = report.stats()
+    tot = sum(sum(v.values()) for v in st.values())
+    acc = sum(v.get("accepted", 0) for v in st.values())
+    ui.banner("%d reported · %d accepted · $%g paid" % (tot, acc, paid) if tot else "")
+    name = db.current()
+    ui.section("Program")
+    if not name:
+        ui.info("no program — hound init <name> --scope host")
+        return
+    con = _con()
+    q = lambda s, *p: con.execute(s, p).fetchone()[0]
+    ids = db.identities()
+    fin = {r[0]: r[1] for r in con.execute("SELECT status, COUNT(*) FROM findings GROUP BY status")}
+    scope_lines = open(os.path.join(db.pdir(), "scope.txt")).read().split()
+    ui.table(["Name", "Current Setting"], [
+        ["PROGRAM", ui.c("bold", name)],
+        ["SCOPE", ", ".join(scope_lines) or ui.c("yellow", "empty")],
+        ["ACCOUNTS", ", ".join("%s%s" % (n, "" if v.get("headers") else "(no creds)") for n, v in sorted(ids.items())) or "-"],
+        ["TRAFFIC", "%d requests · %d endpoints" % (q("SELECT COUNT(*) FROM requests"),
+                                                    q("SELECT COUNT(DISTINCT template) FROM requests"))],
+        ["NEW", "%d endpoints since last snap" % len(diff.new_templates(con))],
+        ["TESTS", "%d comparisons" % q("SELECT COUNT(*) FROM tests")],
+        ["FINDINGS", " · ".join("%s %d" % (ui.verdict(k), v) for k, v in sorted(fin.items())) or "-"],
+    ])
+
+
+def cmd_console(a):
+    try:
+        import readline
+        hist = os.path.join(db.HOME, "history")
+        try:
+            readline.read_history_file(hist)
+        except OSError:
+            pass
+    except ImportError:
+        readline = hist = None
+    cmd_status(a)
+    ui.info("commands: init use import id map authz verify findings report outcome js snap diff stats log · exit")
+    while True:
+        name = db.current()
+        prompt = ui.c("bold", "hound") + ((" (" + ui.c("red", name) + ")") if name else "") + " > "
+        try:
+            line = input(prompt).strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            break
+        if line in ("exit", "quit"):
+            break
+        if not line:
+            continue
+        try:
+            main(shlex.split(line if line not in ("help", "?") else "--help"))
+        except SystemExit:
+            pass
+        except KeyboardInterrupt:
+            print()
+    if readline and hist:
+        try:
+            readline.write_history_file(hist)
+        except OSError:
+            pass
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="hound", description=__doc__.split("\n\n")[0])
+    sp = ap.add_subparsers(dest="cmd", metavar="command")
+    p = sp.add_parser("init", help="create a program workspace")
+    p.add_argument("program")
+    p.add_argument("--scope", action="append", default=[])
+    p.add_argument("--oos", action="append", default=[])
+    p.set_defaults(fn=cmd_init)
+    p = sp.add_parser("use", help="select a program")
+    p.add_argument("program")
+    p.set_defaults(fn=cmd_use)
+    p = sp.add_parser("import", help="import a HAR captured as one account")
+    p.add_argument("file")
+    p.add_argument("--as", dest="as_", required=True)
+    p.set_defaults(fn=cmd_import)
+    p = sp.add_parser("id", help="list or set account credentials/markers")
+    p.add_argument("action", nargs="?", default="list", choices=["list", "set"])
+    p.add_argument("name", nargs="?")
+    p.add_argument("--header", action="append")
+    p.add_argument("--marker", action="append")
+    p.set_defaults(fn=cmd_id)
+    p = sp.add_parser("map", help="endpoints ranked by expected value")
+    p.add_argument("--new", action="store_true")
+    p.add_argument("--limit", type=int, default=40)
+    p.set_defaults(fn=cmd_map)
+    p = sp.add_parser("authz", help="differential access-control tests")
+    p.add_argument("--only")
+    p.add_argument("--no-unauth", action="store_true")
+    p.set_defaults(fn=cmd_authz)
+    p = sp.add_parser("allow-write", help="allow state-changing replays on one endpoint template")
+    p.add_argument("template")
+    p.set_defaults(fn=cmd_allow_write)
+    sp.add_parser("findings", help="list findings").set_defaults(fn=cmd_findings)
+    p = sp.add_parser("verify", help="rerun + own-object control")
+    p.add_argument("id")
+    p.set_defaults(fn=cmd_verify)
+    p = sp.add_parser("report", help="draft + pre-submit check")
+    p.add_argument("id")
+    p.add_argument("--model")
+    p.set_defaults(fn=cmd_report)
+    p = sp.add_parser("outcome", help="record the triage result")
+    p.add_argument("id")
+    p.add_argument("outcome")
+    p.add_argument("--payout", type=float)
+    p.set_defaults(fn=cmd_outcome)
+    sp.add_parser("stats", help="your triage history").set_defaults(fn=cmd_stats)
+    sp.add_parser("js", help="refetch in-scope JS, extract endpoints").set_defaults(fn=cmd_js)
+    p = sp.add_parser("snap", help="snapshot the endpoint map")
+    p.add_argument("label", nargs="?")
+    p.set_defaults(fn=cmd_snap)
+    sp.add_parser("diff", help="what is new since the last snapshot").set_defaults(fn=cmd_diff)
+    p = sp.add_parser("log", help="event log")
+    p.add_argument("-n", type=int, default=30)
+    p.set_defaults(fn=cmd_log)
+    sp.add_parser("status", help="program overview").set_defaults(fn=cmd_status)
+    sp.add_parser("console", help="interactive prompt").set_defaults(fn=cmd_console)
+    a = ap.parse_args(argv)
+    if not getattr(a, "fn", None):
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            return cmd_console(a)
+        cmd_status(a)
+        ap.print_help()
+        return
+    a.fn(a)

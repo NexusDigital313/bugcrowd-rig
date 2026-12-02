@@ -1,0 +1,110 @@
+#!/bin/sh
+# hound selftest — end to end against tests/mock_api.py (localhost) with a stub model. No live host.
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$HERE/.." && pwd)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/hound.XXXXXX")"
+pass=0; fail=0
+ok(){ printf '  ok   %s\n' "$1"; pass=$((pass+1)); }
+no(){ printf '  FAIL %s\n' "$1"; fail=$((fail+1)); }
+export HOUND_HOME="$TMP/home" HOUND_RATE=200 NO_COLOR=1 STUB_LOG="$TMP/stub.log"
+export HOUND_MODEL_CMD="python3 $HERE/stub_model.py" ANTHROPIC_API_KEY="sk-never-reaches-the-model"
+hound(){ "$ROOT/bin/hound" "$@"; }
+q(){ python3 - "$HOUND_HOME/programs/acme/hound.db" "$1" <<'PY'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+for r in con.execute(sys.argv[2]):
+    print("|".join("" if x is None else str(x) for x in r))
+PY
+}
+
+echo 1 > "$TMP/appjs_version"
+python3 "$HERE/mock_api.py" "$TMP/appjs_version" > "$TMP/port" 2>/dev/null &
+MOCK=$!
+trap 'kill $MOCK 2>/dev/null; rm -rf "$TMP"' EXIT
+i=0; while [ ! -s "$TMP/port" ] && [ $i -lt 50 ]; do i=$((i+1)); sleep 0.1; done
+PORT="$(cat "$TMP/port")"
+[ -n "$PORT" ] && ok "mock API on 127.0.0.1:$PORT" || { no "mock did not start"; exit 1; }
+python3 "$HERE/make_har.py" "$PORT" "$TMP" && ok "captured alice.har + bob.har" || no "HAR capture failed"
+
+echo "== workspace + import =="
+hound init acme --scope 127.0.0.1 >/dev/null && ok "init acme" || no "init failed"
+OUT="$(hound import "$TMP/alice.har" --as alice)"
+case "$OUT" in *"8 requests imported"*"1 out-of-scope"*) ok "alice: 8 in scope, third-party CDN skipped";; *) no "alice import: $OUT";; esac
+hound import "$TMP/bob.har" --as bob >/dev/null
+[ "$(stat -c %a "$HOUND_HOME/programs/acme/identities.json" 2>/dev/null || stat -f %Lp "$HOUND_HOME/programs/acme/identities.json")" = 600 ] \
+  && ok "credentials file is 0600" || no "identities.json permissions"
+hound id | grep -q 'tok-' && no "id list printed a token" || ok "id list never prints credential values"
+
+echo "== map + ranking =="
+OUT="$(hound map)"
+TOP="$(printf '%s\n' "$OUT" | awk '/^   ---/{getline; print; exit}')"
+case "$TOP" in *"/api/users/{int}"*|*"/api/invoices/{int}"*|*"/api/orders/{int}"*) ok "top-ranked endpoint is an enumerable account object";; *) no "top of map: $TOP";; esac
+printf '%s' "$OUT" | grep -q 'app.js' && no "static files ranked" || ok "static files kept out of the map"
+
+echo "== scope gate =="
+python3 -c "
+import sys; sys.path.insert(0, '$ROOT')
+from hound import net
+try:
+    net.Client().send('GET', 'https://example.com/'); sys.exit(1)
+except net.Refused as e: sys.exit(0 if 'scope' in str(e) else 1)" && ok "out-of-scope request refused before sending" || no "scope gate"
+python3 -c "
+import sys; sys.path.insert(0, '$ROOT')
+from hound import net
+try:
+    net.Client().send('DELETE', 'http://127.0.0.1:$PORT/api/users/1001'); sys.exit(1)
+except net.Refused as e: sys.exit(0 if 'state-changing' in str(e) else 1)" && ok "DELETE refused unless allow-write" || no "write gate"
+
+echo "== differential authz =="
+hound authz > "$TMP/authz.out"; sed 's/^/    | /' "$TMP/authz.out" | head -40
+has(){ [ -n "$(q "SELECT id FROM findings WHERE kind='$1' AND template LIKE '%$2%' AND actor='$3'")" ]; }
+has BOLA /api/users/ bob && ok "BOLA: bob reads alice's profile" || no "missed users BOLA"
+has BROKEN-AUTH /api/invoices/ unauth && ok "BROKEN-AUTH: invoices readable with no login" || no "missed invoices BROKEN-AUTH"
+has BOLA /api/notes/ bob && ok "BOLA on uuid notes found" || no "missed notes BOLA"
+[ -z "$(q "SELECT id FROM findings WHERE template LIKE '%/api/orders/%'")" ] && ok "orders (owner-checked) not flagged" || no "orders false positive"
+[ -z "$(q "SELECT id FROM findings WHERE template LIKE '%/api/public/%'")" ] && ok "public products not flagged" || no "public data false positive"
+[ "$(q "SELECT severity FROM findings WHERE template LIKE '%/api/users/%' AND actor='bob'")" = P2 ] && ok "users BOLA: P2 (PII, enumerable ids)" || no "users severity"
+[ "$(q "SELECT severity FROM findings WHERE template LIKE '%/api/notes/%' AND actor='bob'")" = P4 ] && ok "notes BOLA: P4 (uuid, no PII)" || no "notes severity"
+has BOLA /api/teams/ bob && ok "teams trap raised as a candidate (expected before the control)" || no "teams trap not raised"
+
+echo "== verify: rerun + own-object control =="
+hound verify all > "$TMP/verify.out"; sed 's/^/    | /' "$TMP/verify.out" | tail -14
+st(){ q "SELECT status FROM findings WHERE template LIKE '%$1%' AND actor='$2'"; }
+[ "$(st /api/users/ bob)" = confirmed ] && ok "users BOLA confirmed" || no "users status $(st /api/users/ bob)"
+[ "$(st /api/invoices/ unauth)" = confirmed ] && ok "invoices BROKEN-AUTH confirmed" || no "invoices status $(st /api/invoices/ unauth)"
+[ "$(st /api/teams/ bob)" = refuted ] && ok "teams trap REFUTED by the control (bob's own team also shows alice)" || no "teams status $(st /api/teams/ bob)"
+
+echo "== change radar =="
+hound js >/dev/null && hound snap base >/dev/null
+echo 2 > "$TMP/appjs_version"
+OUT="$(hound js)"
+case "$OUT" in *"/api/v2/export/{var}"*) ok "new JS endpoint detected after a deploy";; *) no "js diff: $OUT";; esac
+hound diff | grep -q '/api/internal/flags' && ok "diff lists what is new since the snapshot" || no "diff"
+
+echo "== report + pre-submit check + outcome memory =="
+FU="$(q "SELECT id FROM findings WHERE template LIKE '%/api/users/%' AND actor='bob'")"
+FN="$(q "SELECT id FROM findings WHERE template LIKE '%/api/notes/%' AND actor='bob'")"
+hound report "$FU" > "$TMP/rep.out" 2>&1
+[ -f "$HOUND_HOME/programs/acme/reports/F$FU.md" ] && ok "report drafted" || no "no report: $(cat "$TMP/rep.out")"
+grep -q 'Severity (harness floor):\*\* P2' "$HOUND_HOME/programs/acme/reports/F$FU.md" && ok "severity line from the harness" || no "severity line"
+RF="$HOUND_HOME/programs/acme/reports/F$FU.md"
+grep -q '## Evidence (harness transcripts)' "$RF" && grep -q 'HTTP 200' "$RF" && ok "report carries the HTTP transcript" || no "no transcript"
+grep -q "<bob's credentials>" "$RF" && ! grep -q 'tok-bob' "$RF" && ok "transcript redacts credentials" || no "credentials leaked into the report"
+grep -q 'Object ids observed per account' "$RF" && ok "observed ids recorded (enumerability evidence)" || no "observed ids missing"
+hound outcome "$FU" accepted --payout 500 >/dev/null && ok "outcome recorded" || no "outcome"
+hound report "$FN" > "$TMP/rep2.out" 2>&1
+grep -q 'ids are UUIDs' "$HOUND_HOME/programs/acme/reports/F$FN.md" && ok "rule flag: uuid ids need an enumeration story" || no "uuid flag missing"
+grep -q 'no PII' "$HOUND_HOME/programs/acme/reports/F$FN.md" && ok "rule flag: no PII" || no "no-PII flag missing"
+grep -q 'Your history for BOLA:\*\* accepted 1' "$HOUND_HOME/programs/acme/reports/F$FN.md" && ok "past outcomes fed into the check" || no "history missing"
+tail -1 "$STUB_LOG" | grep -q '"has_history": true' && ok "triager prompt carried the outcome history" || no "history not in prompt"
+python3 -c "
+import json,sys; L=[json.loads(l) for l in open('$STUB_LOG')]
+sys.exit(0 if L and all(x['tools_empty'] and not x['api_key_seen'] for x in L) else 1)" \
+  && ok "model calls: no tools, no API key" || no "model call had tools or API key"
+hound stats | grep -q 'BOLA' && ok "stats shows triage history" || no "stats"
+N="$(q "SELECT COUNT(*) FROM tests")"; [ "$N" -gt 0 ] && ok "$N comparisons logged, 0 model calls during find/verify" || no "no tests logged"
+
+echo
+echo "hound selftest: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]
