@@ -24,7 +24,14 @@ overstated. So hound:
 5. **Learns from triage.** `hound outcome` records what happened to each report; the pre-submit check
    reads that history per bug class.
 
-## Use
+## Use (short)
+```sh
+hound init acme --scope api.acme.com            # once per program
+hound hunt ~/hars/acme                          # alice.har, bob.har in that folder; rerun any time
+hound report 3                                  # for a confirmed finding
+```
+
+## Use (each step)
 ```sh
 ln -s "$PWD/bin/hound" /usr/local/bin/hound
 hound init acme --scope api.acme.com --scope '*.acme.com' --oos status.acme.com
@@ -62,5 +69,5 @@ Optional: `~/.hound/programs/<p>/brief.md` (program rules, known issues) is read
 - Writes are not tested unless you opt an endpoint in with `hound allow-write`.
 - No chaining yet (IDOR → token → ATO); severity is the floor the evidence supports.
 
-Test: `sh tests/selftest.sh` (46 checks against a deliberately buggy local API, including a trap the
+Test: `sh tests/selftest.sh` (49 checks against a deliberately buggy local API, including a trap the
 control must refute).

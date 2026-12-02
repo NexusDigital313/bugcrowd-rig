@@ -129,6 +129,15 @@ OUT="$(hound authz 2>&1)"
 case "$OUT" in *"alice's credentials look expired"*) ok "expired credentials detected and named";; *) no "expired creds not detected";; esac
 N="$(q "SELECT COUNT(*) FROM tests")"; [ "$N" -gt 0 ] && ok "$N comparisons logged, 0 model calls during find/verify" || no "no tests logged"
 
+echo "== one command: hound hunt <folder> =="
+mkdir -p "$TMP/hars"; cp "$TMP/alice.har" "$TMP/bob.har" "$TMP/hars/"
+hound init quick --scope 127.0.0.1 >/dev/null
+OUT="$(hound hunt "$TMP/hars" 2>&1)"
+case "$OUT" in *"alice.har → alice"*"bob.har → bob"*) ok "hunt imported both files, account = file name";; *) no "hunt import: $(printf '%s' "$OUT" | head -5)";; esac
+case "$OUT" in *"confirmed: "*) ok "hunt ran authz + verify and lists confirmed findings";; *) no "hunt did not confirm anything";; esac
+OUT="$(hound hunt "$TMP/hars" 2>&1)"
+case "$OUT" in *"no new HAR files"*) ok "second hunt skips files already imported";; *) no "re-imported the same files";; esac
+
 echo
 echo "hound selftest: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -1,6 +1,7 @@
 """hound — find access-control bugs from your own traffic, hunt what changed, learn from triage.
 
   hound init <program> --scope HOST [--scope HOST ...] [--oos HOST ...]
+  hound hunt <folder>                    the whole loop: import new alice.har/bob.har, test, verify
   hound use <program>                    select a program
   hound import <file.har> --as <account> traffic captured while logged in as that test account
   hound id [list | set <account> --header 'K: V' --marker VALUE]
@@ -190,6 +191,50 @@ def cmd_gaps(a):
                     % (acct, acct))
     if len(accts) < 2:
         ui.warn("only %d account with credentials — cross-account tests need two" % len(accts))
+
+
+def cmd_hunt(a):
+    """The whole loop in one command: import new HARs (file name = account), test, verify, report back."""
+    import glob
+    import hashlib
+    con = _con()
+    files = []
+    for src in a.paths or ["."]:
+        src = os.path.expanduser(src)
+        files += sorted(glob.glob(os.path.join(src, "*.har"))) if os.path.isdir(src) else [src]
+    new = 0
+    for f in files:
+        sha = hashlib.sha256(open(f, "rb").read()).hexdigest()
+        if con.execute("SELECT 1 FROM imports WHERE sha256=?", (sha,)).fetchone():
+            continue
+        who = os.path.splitext(os.path.basename(f))[0].split("-")[0].split(".")[0].lower()
+        kept, skipped, creds = ING.import_har(f, who)
+        con.execute("INSERT INTO imports VALUES (?, ?, ?, ?)", (sha, f, who, db.now()))
+        con.commit()
+        new += 1
+        ui.good("%s → %s: %d requests%s%s" % (os.path.basename(f), ui.c("bold", who), kept,
+                                             ", %d out of scope skipped" % skipped if skipped else "",
+                                             "" if creds else ui.c("yellow", ", no login found")))
+    if files and not new:
+        ui.info("no new HAR files")
+    if not files:
+        ui.info("no HAR files in %s" % ", ".join(a.paths or ["."]))
+    ids = db.identities()
+    if not any(v.get("headers") for v in ids.values()):
+        ui.err("no account has a login yet — save a HAR while logged in (see `hound id` for what is missing)")
+        sys.exit(2)
+    print()
+    cmd_authz(argparse.Namespace(only=None, no_unauth=False))
+    cand = [r["id"] for r in con.execute("SELECT id FROM findings WHERE status='candidate'")]
+    if cand:
+        print()
+        cmd_verify(argparse.Namespace(id="all"))
+    cmd_findings(a)
+    a.limit = 10
+    cmd_gaps(a)
+    conf = [r["id"] for r in con.execute("SELECT id FROM findings WHERE status='confirmed' AND outcome IS NULL")]
+    if conf:
+        ui.good("confirmed: %s → hound report <id>" % ", ".join(map(str, conf)))
 
 
 def cmd_findings(a):
@@ -388,6 +433,9 @@ def main(argv=None):
     p = sp.add_parser("allow-write", help="allow state-changing replays on one endpoint template")
     p.add_argument("template")
     p.set_defaults(fn=cmd_allow_write)
+    p = sp.add_parser("hunt", help="import new HARs in a folder (file name = account), test, verify, report")
+    p.add_argument("paths", nargs="*", help="folder(s) or .har files (default: current folder)")
+    p.set_defaults(fn=cmd_hunt)
     sp.add_parser("findings", help="list findings").set_defaults(fn=cmd_findings)
     p = sp.add_parser("gaps", help="what to browse next, as which account")
     p.add_argument("--limit", type=int, default=30)

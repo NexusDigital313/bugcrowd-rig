@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS findings (
   owner TEXT, actor TEXT, status TEXT, severity TEXT, evidence TEXT, outcome TEXT, payout REAL,
   ts TEXT, UNIQUE(kind, template, actor));
 CREATE TABLE IF NOT EXISTS events (ts TEXT, text TEXT);
+CREATE TABLE IF NOT EXISTS imports (sha256 TEXT PRIMARY KEY, path TEXT, identity TEXT, ts TEXT);
 """
 
 
