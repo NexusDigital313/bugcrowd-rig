@@ -7,3 +7,6 @@ practice/
 rig/verify/listener.log
 rig/verify/evidence/
 .rig-state/
+__pycache__/
+*.pyc
+rig/kernel/events.log
