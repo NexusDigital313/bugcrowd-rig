@@ -129,9 +129,11 @@ def build_index(con):
     """Per identity: the id values in its traffic, its corpus of response values, and its fingerprint
     (values from responses to id-less 'who am I' endpoints such as /me, /profile, /account)."""
     idx = {}
-    for r in con.execute("SELECT identity, url, req_body, resp_body, template FROM requests"):
+    for r in con.execute("SELECT identity, method, url, req_body, resp_body, template FROM requests"):
         who = r["identity"] or "anon"
-        e = idx.setdefault(who, {"ids": set(), "corpus": set(), "fingerprint": set()})
+        e = idx.setdefault(who, {"ids": set(), "corpus": set(), "fingerprint": set(), "authored": set()})
+        if r["method"] not in ("GET", "HEAD", "OPTIONS"):
+            e["authored"] |= authored(r["req_body"])
         for _w, _k, v, _kind in request_ids(r["url"], r["req_body"]):
             e["ids"].add(v)
         e["ids"] |= response_ids(r["resp_body"])
@@ -141,6 +143,29 @@ def build_index(con):
                 re.search(r"/(me|self|profile|account|user|whoami|session)(/|$)", r["template"], re.I):
             e["fingerprint"] |= lv
     return idx
+
+
+def authored(body):
+    """Content an account wrote: free-text values it submitted (JSON leaves or form fields), 6+ chars, not
+    ids. If it shows up in another account's response, that account is reading this account's data."""
+    if not body:
+        return set()
+    vals = {v for v in leaves(body) if len(v) >= 6 and not v.isdigit() and not seg_kind(v)}
+    if not vals and "=" in body:
+        vals = {v.lower() for _k, v in parse_qsl(body) if len(v) >= 6 and not v.isdigit() and not seg_kind(v)}
+    return vals
+
+
+def swap(url, where, key, value):
+    """url with one id position (path index or query key) replaced by value."""
+    from urllib.parse import urlencode, urlunsplit
+    p = urlsplit(url)
+    if where == "path":
+        segs = [x for x in p.path.split("/") if x]
+        segs[key] = value
+        return urlunsplit((p.scheme, p.netloc, "/" + "/".join(segs), p.query, p.fragment))
+    q = [(k, value if k == key else v) for k, v in parse_qsl(p.query, keep_blank_values=True)]
+    return urlunsplit((p.scheme, p.netloc, p.path, urlencode(q), p.fragment))
 
 
 def owned_by(idx, value):

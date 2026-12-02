@@ -9,6 +9,9 @@
   /api/notes/<uuid>           BOLA on non-enumerable ids, no PII (low severity)
   /api/teams/<id>             trap: every team page shows alice as support contact -> the control refutes it
   /static/app.js              endpoints in JS; content switches with the APPJS_VERSION file
+  POST /api/docs, GET /api/docs/<id>?account=<own id>
+                              checks the account param, NOT the doc owner; docs carry only text the
+                              author wrote (no email/name). Only an id swap + authored markers catch it.
 """
 import http.server
 import json
@@ -23,6 +26,7 @@ ORDERS = {5001: 1001, 5002: 1002}
 INVOICES = {7001: 1001, 7002: 1002}
 NOTES = {"3f1c2a9e-1111-4c4c-9a9a-000000000001": 1001, "3f1c2a9e-2222-4c4c-9a9a-000000000002": 1002}
 TEAMS = {8001: "Alice's team", 8002: "Bob's team"}
+DOCS = {}
 VERSION_FILE = sys.argv[1] if len(sys.argv) > 1 else None
 
 
@@ -68,10 +72,28 @@ class H(http.server.BaseHTTPRequestHandler):
             if not owner:
                 return self._send(404, {"error": "not found"})
             return self._send(200, {"id": parts[2], "owner_name": BY_ID[owner]["name"], "text": "remember the milk"})
+        if parts[:2] == ["api", "docs"]:
+            from urllib.parse import parse_qs, urlsplit
+            acct = (parse_qs(urlsplit(self.path).query).get("account") or [""])[0]
+            if acct != str(me["id"]):
+                return self._send(403, {"error": "account mismatch"})
+            d = DOCS.get(int(parts[2]))
+            return self._send(200, {"id": int(parts[2]), "title": d["title"]}) if d else self._send(404, {})
         if parts[:2] == ["api", "teams"]:
             i = int(parts[2])
             return self._send(200, {"id": i, "name": TEAMS.get(i, "?"), "support_contact": "alice@example.test"})
         return self._send(404, {"error": "no route"})
+
+    def do_POST(self):
+        me = USERS.get((self.headers.get("Authorization") or "").replace("Bearer ", ""))
+        if not me:
+            return self._send(401, {"error": "login required"})
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        if self.path.startswith("/api/docs"):
+            i = 9001 + len(DOCS)
+            DOCS[i] = {"owner": me["id"], "title": body.get("title", "")}
+            return self._send(201, {"id": i})
+        return self._send(404, {})
 
     def log_message(self, *a):
         pass

@@ -37,11 +37,11 @@ def strong_markers(base_leaves, owner, idx, user_markers):
     anything another identity's fingerprint also has. Object ids are NOT markers: any response about an
     object contains its own id, so they would flag public data."""
     own = idx.get(owner, {})
-    mine = own.get("fingerprint", set()) | {m.lower() for m in user_markers}
+    mine = own.get("fingerprint", set()) | own.get("authored", set()) | {m.lower() for m in user_markers}
     others = set()
     for who, e in idx.items():
         if who != owner:
-            others |= e["fingerprint"]
+            others |= e["fingerprint"] | e.get("authored", set())
     return {v for v in base_leaves if v in mine and v not in others}
 
 
@@ -157,6 +157,51 @@ def run(con, client, only=None, unauth=True, allow_write=(), on_event=None):
             results.append((r["template"], owner, actor, verdict, detail))
             emit(verdict, r["template"], "%s → as %s: %s (%d/%d markers, sim %.2f)"
                  % (owner, actor, resp["status"], len(hit), len(strong), sim))
+        # id swap: the other account's OWN request on this endpoint, with one of its object ids replaced by
+        # the owner's. Catches endpoints that check session context (a tenant/account param) but not the object.
+        for actor in [a for a in others if a != "unauth"]:
+            mine = con.execute("SELECT * FROM requests WHERE template=? AND identity=? AND status BETWEEN 200 AND 299 "
+                               "ORDER BY id DESC LIMIT 1", (r["template"], actor)).fetchone()
+            if not mine or not strong:
+                continue
+            a_ids = {(w, k): v for w, k, v, _kind in shape.request_ids(r["url"]) if w in ("path", "query")}
+            tried = 0
+            for w, k, v, _kind in shape.request_ids(mine["url"]):
+                if w not in ("path", "query") or (w, k) not in a_ids or a_ids[(w, k)] == v or tried >= 4:
+                    continue
+                if shape.owned_by(idx, a_ids[(w, k)]) != [owner]:
+                    continue
+                url = shape.swap(mine["url"], w, k, a_ids[(w, k)])
+                if url == r["url"]:
+                    continue                      # identical to the plain replay above
+                tried += 1
+                mh = json.loads(mine["req_headers"] or "{}")
+                try:
+                    resp = client.send(mine["method"], url, _as(mh, actor, all_ids), mine["req_body"] or None,
+                                       allow_write=mine["method"] not in net.SAFE)
+                except net.Refused as e:
+                    emit("refused", r["template"], str(e))
+                    break
+                hit = sorted(strong & shape.leaves(resp["body"]))
+                ok = 200 <= resp["status"] < 300
+                verdict = "BOLA" if ok and hit else "DENIED" if resp["status"] in (401, 403, 404) else "DIFFERENT"
+                detail = {"url": url, "method": mine["method"], "baseline_status": base["status"],
+                          "status": resp["status"], "strong_markers": len(strong), "markers_hit": hit[:10],
+                          "pii": shape.has_pii(set(hit)), "request_id": r["id"], "swap": True,
+                          "actor_request_id": mine["id"], "swapped": "%s %s" % (w, k)}
+                cur = con.execute("INSERT INTO tests (kind, template, request_id, owner, actor, verdict, detail, ts) "
+                                  "VALUES ('authz-swap',?,?,?,?,?,?,?)",
+                                  (r["template"], r["id"], owner, actor, verdict, json.dumps(detail), db.now()))
+                if verdict == "BOLA":
+                    sev, why = severity(verdict, detail["pii"], r["template"])
+                    con.execute("INSERT OR IGNORE INTO findings (test_id, kind, template, method, url, owner, actor, "
+                                "status, severity, evidence, ts) VALUES (?,?,?,?,?,?,?,'candidate',?,?,?)",
+                                (cur.lastrowid, verdict, r["template"], mine["method"], url, owner, actor, sev,
+                                 json.dumps(dict(detail, severity_rationale=why)), db.now()))
+                con.commit()
+                results.append((r["template"], owner, actor, verdict, detail))
+                emit(verdict, r["template"], "as %s: own request, %s's id swapped into %s: %s (%d/%d markers)"
+                     % (actor, owner, detail["swapped"], resp["status"], len(hit), len(strong)))
     db.event(con, "AUTHZ tested=%d findings=%d" % (len(results),
                                                    sum(1 for x in results if x[3] in ("BOLA", "BROKEN-AUTH"))))
     return results
@@ -180,11 +225,16 @@ def verify(con, client, fid, on_event=None):
                             all_ids.get(f["owner"], {}).get("markers") or [])
     checks = []
     proof = {}
+    probe_url, probe_req = r["url"], r
+    if ev.get("swap"):
+        probe_req = con.execute("SELECT * FROM requests WHERE id=?", (ev["actor_request_id"],)).fetchone()
+        probe_url = ev["url"]
+    ph = json.loads(probe_req["req_headers"] or "{}")
     for i in (1, 2):
-        sent = _as(headers, f["actor"], all_ids)
-        resp = client.send(r["method"], r["url"], sent, r["req_body"] or None, allow_write=write)
+        sent = _as(ph, f["actor"], all_ids)
+        resp = client.send(probe_req["method"], probe_url, sent, probe_req["req_body"] or None, allow_write=write)
         if i == 1:
-            proof["actor_request"] = transcript(r["method"], r["url"], sent, f["actor"], resp, all_ids)
+            proof["actor_request"] = transcript(probe_req["method"], probe_url, sent, f["actor"], resp, all_ids)
         hit = strong & shape.leaves(resp["body"])
         ok = 200 <= resp["status"] < 300 and bool(hit)
         checks.append({"check": "reproduce #%d" % i, "status": resp["status"], "markers": len(hit), "pass": ok})

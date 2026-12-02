@@ -16,9 +16,15 @@ PATHS = {
 }
 
 
-def entry(url, headers, status, body, ctype):
-    return {"startedDateTime": "2026-12-02T10:00:00Z",
-            "request": {"method": "GET", "url": url, "headers": [{"name": k, "value": v} for k, v in headers.items()]},
+DOCS = {"alice": ("Q3 salary plan for team Kestrel-7731", 9001, 1001),
+        "bob": ("Roadmap draft Heron-5512", 9002, 1002)}
+
+
+def entry(url, headers, status, body, ctype, method="GET", post=None):
+    req = {"method": method, "url": url, "headers": [{"name": k, "value": v} for k, v in headers.items()]}
+    if post is not None:
+        req["postData"] = {"mimeType": "application/json", "text": post}
+    return {"startedDateTime": "2026-12-02T10:00:00Z", "request": req,
             "response": {"status": status, "headers": [{"name": "Content-Type", "value": ctype}],
                          "content": {"mimeType": ctype, "text": body}}}
 
@@ -26,6 +32,12 @@ def entry(url, headers, status, body, ctype):
 for who, paths in PATHS.items():
     h = {"Authorization": "Bearer tok-" + who, "Accept": "application/json"}
     entries = []
+    title, doc, uid = DOCS[who]
+    post = json.dumps({"title": title})
+    r = urllib.request.urlopen(urllib.request.Request(base + "/api/docs", data=post.encode(), method="POST",
+                                                      headers=dict(h, **{"Content-Type": "application/json"})))
+    entries.append(entry(base + "/api/docs", h, r.status, r.read().decode(), "application/json", "POST", post))
+    paths = paths + ["/api/docs/%d?account=%d" % (doc, uid)]
     for p in paths:
         req = urllib.request.Request(base + p, headers=h)
         try:

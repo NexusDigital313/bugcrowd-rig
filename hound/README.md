@@ -12,6 +12,9 @@ overstated. So hound:
 1. **Tests authz mechanically.** Every request you made as account A is replayed as account B and with no
    credentials. A leak is A's own identity values (email, name, id from `/me`-style responses) showing up
    in B's 2xx response. Public data (same response, no identity values) is never a finding.
+   It also **swaps ids**: B's own request with one of A's object ids put in its place, which catches
+   endpoints that check a session/account parameter but not the object. Markers include **content A
+   wrote** (text it submitted in POST/PUT bodies), so leaks with no email or name are caught too.
 2. **Confirms with a control.** A candidate is rerun twice, then the actor fetches its *own* object on the
    same endpoint. If that also shows A's values, they are boilerplate and the candidate is refuted.
 3. **Ranks by expected payout.** Enumerable ids, sensitive nouns, PII and newness first.
@@ -50,8 +53,10 @@ Optional: `~/.hound/programs/<p>/brief.md` (program rules, known issues) is read
 
 ## Limits
 - Replays captured requests; it does not invent new ones. Coverage = what you browsed.
-- Identity markers come from `/me`-style responses. If the app has none, set markers with `hound id set`.
+- Markers come from `/me`-style responses and from content each account submitted. Planting unique text
+  in every editable field of each test account (profile, notes, addresses) raises recall the most.
+- ID swaps cover path and query ids; ids inside JSON bodies and GraphQL operations are not swapped yet.
 - No chaining yet (IDOR → token → ATO); severity is the floor the evidence supports.
 
-Test: `sh tests/selftest.sh` (36 checks against a deliberately buggy local API, including a trap the
+Test: `sh tests/selftest.sh` (39 checks against a deliberately buggy local API, including a trap the
 control must refute).

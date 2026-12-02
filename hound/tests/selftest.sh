@@ -30,7 +30,7 @@ python3 "$HERE/make_har.py" "$PORT" "$TMP" && ok "captured alice.har + bob.har" 
 echo "== workspace + import =="
 hound init acme --scope 127.0.0.1 >/dev/null && ok "init acme" || no "init failed"
 OUT="$(hound import "$TMP/alice.har" --as alice)"
-case "$OUT" in *"8 requests imported"*"1 out-of-scope"*) ok "alice: 8 in scope, third-party CDN skipped";; *) no "alice import: $OUT";; esac
+case "$OUT" in *"10 requests imported"*"1 out-of-scope"*) ok "alice: 10 in scope, third-party CDN skipped";; *) no "alice import: $OUT";; esac
 hound import "$TMP/bob.har" --as bob >/dev/null
 [ "$(stat -c %a "$HOUND_HOME/programs/acme/identities.json" 2>/dev/null || stat -f %Lp "$HOUND_HOME/programs/acme/identities.json")" = 600 ] \
   && ok "credentials file is 0600" || no "identities.json permissions"
@@ -67,12 +67,16 @@ has BOLA /api/notes/ bob && ok "BOLA on uuid notes found" || no "missed notes BO
 [ "$(q "SELECT severity FROM findings WHERE template LIKE '%/api/users/%' AND actor='bob'")" = P2 ] && ok "users BOLA: P2 (PII, enumerable ids)" || no "users severity"
 [ "$(q "SELECT severity FROM findings WHERE template LIKE '%/api/notes/%' AND actor='bob'")" = P4 ] && ok "notes BOLA: P4 (uuid, no PII)" || no "notes severity"
 has BOLA /api/teams/ bob && ok "teams trap raised as a candidate (expected before the control)" || no "teams trap not raised"
+[ -n "$(q "SELECT id FROM tests WHERE kind='authz' AND template LIKE '%/api/docs/%' AND actor='bob' AND verdict='DENIED'")" ] \
+  && ok "docs: plain replay is DENIED (account param mismatch)" || no "docs replay not denied"
+has BOLA /api/docs/ bob && ok "docs: id swap inside bob's own request reads alice's doc (authored-content marker)" || no "docs swap BOLA missed"
 
 echo "== verify: rerun + own-object control =="
 hound verify all > "$TMP/verify.out"; sed 's/^/    | /' "$TMP/verify.out" | tail -14
 st(){ q "SELECT status FROM findings WHERE template LIKE '%$1%' AND actor='$2'"; }
 [ "$(st /api/users/ bob)" = confirmed ] && ok "users BOLA confirmed" || no "users status $(st /api/users/ bob)"
 [ "$(st /api/invoices/ unauth)" = confirmed ] && ok "invoices BROKEN-AUTH confirmed" || no "invoices status $(st /api/invoices/ unauth)"
+[ "$(st /api/docs/ bob)" = confirmed ] && ok "docs swap BOLA confirmed (rerun of the swapped request + control)" || no "docs status $(st /api/docs/ bob)"
 [ "$(st /api/teams/ bob)" = refuted ] && ok "teams trap REFUTED by the control (bob's own team also shows alice)" || no "teams status $(st /api/teams/ bob)"
 
 echo "== change radar =="
