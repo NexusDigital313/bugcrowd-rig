@@ -1,0 +1,9 @@
+# per-target data never leaves the machine
+targets/
+STATUS.md
+research-drafts/
+practice/
+**/node_modules/
+rig/verify/listener.log
+rig/verify/evidence/
+.rig-state/

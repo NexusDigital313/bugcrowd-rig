@@ -1,0 +1,5 @@
+#!/bin/sh
+# DEPRECATED — stand down with the phase ratchet in Claude: /disarm (or /release to go to REPORT).
+# /disarm clears .active-hunt itself, so this lever is retired. There is one path down now.
+echo "⚠ hunt-off is retired. In Claude: /disarm (stand down) or /release (end → REPORT)." >&2
+exit 1

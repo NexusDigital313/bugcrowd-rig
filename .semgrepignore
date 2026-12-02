@@ -1,0 +1,4 @@
+# Replaces semgrep's built-in ignore list (which drops build/, test dirs, etc.).
+# rig/android/dataflow.py scans decompiled trees that live in gitignored/build dirs on purpose.
+.git/
+.cache/

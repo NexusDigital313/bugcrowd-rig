@@ -1,0 +1,5 @@
+#!/bin/sh
+# DEPRECATED — /begin (the phase ratchet) arms the hunt now; it writes .active-hunt itself.
+echo "⚠ hunt-on is retired. In Claude: /arm <target> → /hunt → /method <name> → /begin." >&2
+echo "  /begin arms the ledger-guard Stop hook. (escape hatch to disarm: rig/hooks/hunt-off)" >&2
+exit 1

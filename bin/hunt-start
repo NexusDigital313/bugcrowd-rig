@@ -1,0 +1,6 @@
+#!/bin/sh
+# DEPRECATED — the hunt is driven by the phase ratchet in Claude, not this script.
+echo "⚠ hunt-start is retired. Engage with the phase ratchet in Claude:" >&2
+echo "    /arm <target>  →  /hunt  →  /method <name>  →  /begin" >&2
+echo "  (the ratchet is the only sanctioned way to engage; see ~/bugcrowd/rig/DESIGN.md)" >&2
+exit 1

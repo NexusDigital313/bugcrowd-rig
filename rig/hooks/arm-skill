@@ -1,0 +1,4 @@
+#!/bin/sh
+# DEPRECATED — the method spoke is locked by the phase ratchet: /method <name> (or /<method-name>).
+echo "⚠ arm-skill is retired. In Claude: /method <name> locks the method and ratchets HUNT→METHOD." >&2
+exit 1

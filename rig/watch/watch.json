@@ -1,0 +1,6 @@
+{
+  "example-target": {
+    "hosts": ["https://www.example.com/"],
+    "apps": { "com.example.app": "targets/example-target/apk/base_apktool/apktool.yml" }
+  }
+}

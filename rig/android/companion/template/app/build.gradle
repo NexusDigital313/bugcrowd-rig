@@ -1,0 +1,6 @@
+apply plugin: 'com.android.application'
+android {
+  namespace 'rig.companion'
+  compileSdk 34
+  defaultConfig { applicationId "rig.companion"; minSdk 21; targetSdk 34; versionCode 1; versionName "1.0" }
+}

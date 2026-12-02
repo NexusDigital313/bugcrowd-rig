@@ -1,0 +1,326 @@
+{
+  "writeups": {
+    "n_pos": 15,
+    "recall_any": 15,
+    "recall_high": 14,
+    "n_high": 14,
+    "tp_high": 14,
+    "n_cands": 37,
+    "precision": 1.0,
+    "twin_fp": [],
+    "rows": [
+      {
+        "id": "W1",
+        "file": "AuthWebActivity.java",
+        "class": "C_webview_auth_leak",
+        "any": true,
+        "high": true,
+        "conf": "high",
+        "basis": "path",
+        "near": []
+      },
+      {
+        "id": "W2",
+        "file": "CookieActivity.java",
+        "class": "C_webview_auth_leak",
+        "any": true,
+        "high": true,
+        "conf": "high",
+        "basis": "path",
+        "near": []
+      },
+      {
+        "id": "W3",
+        "file": "ShareActivity.java",
+        "class": "C_share_stream",
+        "any": true,
+        "high": true,
+        "conf": "high",
+        "basis": "path",
+        "near": []
+      },
+      {
+        "id": "W4",
+        "file": "FxAuthenticator.java",
+        "class": "C_launchanywhere",
+        "any": true,
+        "high": true,
+        "conf": "high",
+        "basis": "path",
+        "near": []
+      },
+      {
+        "id": "W5",
+        "file": "CallProvider.java",
+        "class": "C_provider_call",
+        "any": true,
+        "high": true,
+        "conf": "high",
+        "basis": "path",
+        "near": [
+          "C_file_io"
+        ]
+      },
+      {
+        "id": "W6",
+        "file": "TrustCallerActivity.java",
+        "class": "C_calling_pkg_trust",
+        "any": true,
+        "high": true,
+        "conf": "high",
+        "basis": "path",
+        "near": [
+          "C3_weak_host",
+          "C_pendingintent"
+        ]
+      },
+      {
+        "id": "W7",
+        "file": "ResultActivity.java",
+        "class": "C_setresult_intent",
+        "any": true,
+        "high": true,
+        "conf": "high",
+        "basis": "path",
+        "near": []
+      },
+      {
+        "id": "W8",
+        "file": "ProxyActivity.java",
+        "class": "C5_intent_redirect",
+        "any": true,
+        "high": true,
+        "conf": "high",
+        "basis": "path",
+        "near": []
+      },
+      {
+        "id": "W9",
+        "file": "WebActivity.java",
+        "class": "C4_webview_file",
+        "any": true,
+        "high": true,
+        "conf": "high",
+        "basis": "path",
+        "near": []
+      },
+      {
+        "id": "W10",
+        "file": "FilesProvider.java",
+        "class": "C9_provider_traversal",
+        "any": true,
+        "high": true,
+        "conf": "high",
+        "basis": "path",
+        "near": []
+      },
+      {
+        "id": "W11",
+        "file": "SqlProvider.java",
+        "class": "C_provider_sqli",
+        "any": true,
+        "high": true,
+        "conf": "high",
+        "basis": "path",
+        "near": []
+      },
+      {
+        "id": "W12",
+        "file": "ProxyProvider.java",
+        "class": "C_provider_proxy",
+        "any": true,
+        "high": true,
+        "conf": "high",
+        "basis": "path",
+        "near": [
+          "C1_deeplink_param"
+        ]
+      },
+      {
+        "id": "W13",
+        "file": "PickActivity.java",
+        "class": "C6_implicit_pick",
+        "any": true,
+        "high": true,
+        "conf": "high",
+        "basis": "path",
+        "near": [
+          "C1_deeplink_param"
+        ]
+      },
+      {
+        "id": "W14",
+        "file": "IntentWebClient.java",
+        "class": "C_intent_scheme",
+        "any": true,
+        "high": true,
+        "conf": "high",
+        "basis": "path",
+        "near": [
+          "C3_weak_host",
+          "C5_intent_redirect"
+        ]
+      },
+      {
+        "id": "W15",
+        "file": "AndroidManifest.xml",
+        "class": "C_sdk_exported",
+        "any": true,
+        "high": false,
+        "conf": "medium",
+        "basis": "fact",
+        "near": []
+      }
+    ],
+    "fp_high": []
+  },
+  "insecurebank": {
+    "n_pos": 12,
+    "recall_any": 8,
+    "recall_high": 7,
+    "n_high": 8,
+    "tp_high": 7,
+    "n_cands": 14,
+    "precision": 0.875,
+    "twin_fp": [],
+    "rows": [
+      {
+        "id": "I1",
+        "file": "ViewStatement.java",
+        "class": "C4_webview_file",
+        "any": true,
+        "high": true,
+        "conf": "high",
+        "basis": "path",
+        "near": [
+          "C_file_io"
+        ]
+      },
+      {
+        "id": "I2",
+        "file": "TrackUserContentProvider.java",
+        "class": "C_provider_sqli",
+        "any": true,
+        "high": true,
+        "conf": "high",
+        "basis": "path",
+        "near": []
+      },
+      {
+        "id": "I3",
+        "file": "MyBroadCastReceiver.java",
+        "class": "C_sms_send",
+        "any": true,
+        "high": true,
+        "conf": "high",
+        "basis": "path",
+        "near": [
+          "C_world_perm"
+        ]
+      },
+      {
+        "id": "I4",
+        "file": "MyBroadCastReceiver.java",
+        "class": "C_world_perm",
+        "any": true,
+        "high": true,
+        "conf": "high",
+        "basis": "pattern",
+        "near": [
+          "C_sms_send"
+        ]
+      },
+      {
+        "id": "I5",
+        "file": "ChangePassword.java",
+        "class": "C7_insecure_bcast",
+        "any": true,
+        "high": false,
+        "conf": "low",
+        "basis": "pattern",
+        "near": [
+          "C_pendingintent"
+        ]
+      },
+      {
+        "id": "I6",
+        "file": "CryptoClass.java",
+        "class": "C12_crypto",
+        "any": true,
+        "high": true,
+        "conf": "high",
+        "basis": "pattern",
+        "near": []
+      },
+      {
+        "id": "I7",
+        "file": "DoLogin.java",
+        "class": "C_log_leak",
+        "any": true,
+        "high": true,
+        "conf": "high",
+        "basis": "pattern",
+        "near": []
+      },
+      {
+        "id": "I8",
+        "file": "DoTransfer.java",
+        "class": "C_file_io",
+        "any": false,
+        "high": false,
+        "conf": null,
+        "basis": null,
+        "near": []
+      },
+      {
+        "id": "I9",
+        "file": "DoLogin.java",
+        "class": "C13_leftover_creds",
+        "any": false,
+        "high": false,
+        "conf": null,
+        "basis": null,
+        "near": [
+          "C_log_leak"
+        ]
+      },
+      {
+        "id": "I10",
+        "file": "AndroidManifest.xml",
+        "class": "C_allow_backup",
+        "any": true,
+        "high": true,
+        "conf": "high",
+        "basis": "fact",
+        "near": []
+      },
+      {
+        "id": "I11",
+        "file": "AndroidManifest.xml",
+        "class": "C_cleartext",
+        "any": false,
+        "high": false,
+        "conf": null,
+        "basis": null,
+        "near": [
+          "C_allow_backup"
+        ]
+      },
+      {
+        "id": "I12",
+        "file": "AndroidManifest.xml",
+        "class": "C_exported_auth_bypass",
+        "any": false,
+        "high": false,
+        "conf": null,
+        "basis": null,
+        "near": [
+          "C_allow_backup"
+        ]
+      }
+    ],
+    "fp_high": [
+      "C_file_io@ViewStatement.java"
+    ]
+  }
+}

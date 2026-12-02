@@ -1,0 +1,269 @@
+{
+  "_about": "Non-OVAA eval corpus for the Android engine (handoff 02, finding 4). Each app lists POSITIVES (a real bug: the file it lives in + the class ids that count as catching it) and NEGATIVES (safe twins: any HIGH candidate anchored in one is a false positive). corpus-eval.py reports, per app: strict recall (any confidence / high only), precision of high leads against the labels, and twin false positives. 'class' is a list: the first id is the dedicated class; later ids are pre-existing generic classes that also point a hunter at the right bug. A label whose class does not exist yet in the engine is an honest miss, never dropped. Paths are relative to ~/bugcrowd. 'unlabeled' apps (example-target) report counts only; precision there comes from a hand-triaged sample, not from these labels.",
+  "apps": [
+    {
+      "name": "writeups",
+      "about": "Oversecured write-up patterns, one positive + one safe twin per class; every component exported so reachability never discriminates. Build first: sh rig/android/eval/corpus/writeups/build.sh",
+      "package": "com.fx",
+      "apk": "rig/android/eval/corpus/writeups/build/fx.apk",
+      "manifest": "rig/android/eval/corpus/writeups/build/apktool",
+      "java": "rig/android/eval/corpus/writeups/build/jadx/sources",
+      "res": "rig/android/eval/corpus/writeups/build/apktool/res",
+      "target_sdk": 34,
+      "positives": [
+        {
+          "id": "W1",
+          "file": "AuthWebActivity.java",
+          "class": [
+            "C_webview_auth_leak"
+          ],
+          "what": "deeplink url -> loadUrl(url, authHeaders)"
+        },
+        {
+          "id": "W2",
+          "file": "CookieActivity.java",
+          "class": [
+            "C_webview_auth_leak"
+          ],
+          "what": "deeplink data -> CookieManager.setCookie(attackerUrl, token)"
+        },
+        {
+          "id": "W3",
+          "file": "ShareActivity.java",
+          "class": [
+            "C_share_stream"
+          ],
+          "what": "ACTION_SEND EXTRA_STREAM -> openInputStream -> copy to external cache"
+        },
+        {
+          "id": "W4",
+          "file": "FxAuthenticator.java",
+          "class": [
+            "C_launchanywhere"
+          ],
+          "what": "addAccount options parcelable -> KEY_INTENT"
+        },
+        {
+          "id": "W5",
+          "file": "CallProvider.java",
+          "class": [
+            "C_provider_call"
+          ],
+          "what": "provider call(method,arg) -> arg used as output File path"
+        },
+        {
+          "id": "W6",
+          "file": "TrustCallerActivity.java",
+          "class": [
+            "C_calling_pkg_trust"
+          ],
+          "what": "getCallingPackage().startsWith gates a secret result"
+        },
+        {
+          "id": "W7",
+          "file": "ResultActivity.java",
+          "class": [
+            "C_setresult_intent"
+          ],
+          "what": "setResult(-1, getIntent()) reflects attacker Intent (grant flags)"
+        },
+        {
+          "id": "W8",
+          "file": "ProxyActivity.java",
+          "class": [
+            "C5_intent_redirect"
+          ],
+          "what": "getParcelableExtra Intent -> startActivity"
+        },
+        {
+          "id": "W9",
+          "file": "WebActivity.java",
+          "class": [
+            "C4_webview_file"
+          ],
+          "what": "deeplink data -> loadUrl with JS on"
+        },
+        {
+          "id": "W10",
+          "file": "FilesProvider.java",
+          "class": [
+            "C9_provider_traversal"
+          ],
+          "what": "openFile getLastPathSegment -> new File"
+        },
+        {
+          "id": "W11",
+          "file": "SqlProvider.java",
+          "class": [
+            "C_provider_sqli"
+          ],
+          "what": "query selection concatenated into rawQuery"
+        },
+        {
+          "id": "W12",
+          "file": "ProxyProvider.java",
+          "class": [
+            "C_provider_proxy",
+            "C_provider_openfile"
+          ],
+          "what": "query uri param -> resolver.query(attacker uri) (provider proxy)"
+        },
+        {
+          "id": "W13",
+          "file": "PickActivity.java",
+          "class": [
+            "C6_implicit_pick"
+          ],
+          "what": "onActivityResult data -> cacheIt -> openInputStream (cross-method)"
+        },
+        {
+          "id": "W14",
+          "file": "IntentWebClient.java",
+          "class": [
+            "C_intent_scheme",
+            "C4_webview_file"
+          ],
+          "what": "shouldOverrideUrlLoading url -> Intent.parseUri -> startActivity"
+        },
+        {
+          "id": "W15",
+          "file": "AndroidManifest.xml",
+          "component": "com.thirdparty.sdk.SdkDeepLinkActivity",
+          "class": [
+            "C_sdk_exported"
+          ],
+          "what": "exported third-party SDK component in merged manifest"
+        }
+      ],
+      "negatives": [
+        "SafeAuthWebActivity.java",
+        "ShareTextActivity.java",
+        "SafeAuthenticator.java",
+        "SafeCallProvider.java",
+        "VerifyCallerActivity.java",
+        "SafeResultActivity.java",
+        "SafeProxyActivity.java",
+        "SafeWebActivity.java",
+        "SafeFilesProvider.java",
+        "SafeSqlProvider.java",
+        "SafeProxyProvider.java",
+        "SafeWebClient.java",
+        "SafeAuthService.java",
+        "SafeWebHostActivity.java",
+        "Util.java"
+      ]
+    },
+    {
+      "name": "insecurebank",
+      "about": "InsecureBankv2 (dineshshetty), source tree. Labels from the known-vuln list; classes the engine lacks are kept as honest misses.",
+      "package": "com.android.insecurebankv2",
+      "manifest": "practice/insecurebank/InsecureBankv2/app/src/main/AndroidManifest.xml",
+      "java": "practice/insecurebank/InsecureBankv2/app/src/main/java",
+      "res": "practice/insecurebank/InsecureBankv2/app/src/main/res",
+      "target_sdk": 22,
+      "positives": [
+        {
+          "id": "I1",
+          "file": "ViewStatement.java",
+          "class": [
+            "C4_webview_file"
+          ],
+          "what": "uname extra -> loadUrl(file:// external) with JS"
+        },
+        {
+          "id": "I2",
+          "file": "TrackUserContentProvider.java",
+          "class": [
+            "C_provider_sqli"
+          ],
+          "what": "exported provider selection -> qb.query"
+        },
+        {
+          "id": "I3",
+          "file": "MyBroadCastReceiver.java",
+          "class": [
+            "C_sms_send"
+          ],
+          "what": "exported receiver extras -> sendTextMessage"
+        },
+        {
+          "id": "I4",
+          "file": "MyBroadCastReceiver.java",
+          "class": [
+            "C_world_perm"
+          ],
+          "what": "MODE_WORLD_READABLE prefs"
+        },
+        {
+          "id": "I5",
+          "file": "ChangePassword.java",
+          "class": [
+            "C7_insecure_bcast"
+          ],
+          "what": "sendBroadcast with the new password"
+        },
+        {
+          "id": "I6",
+          "file": "CryptoClass.java",
+          "class": [
+            "C12_crypto"
+          ],
+          "what": "hardcoded AES key"
+        },
+        {
+          "id": "I7",
+          "file": "DoLogin.java",
+          "class": [
+            "C_log_leak"
+          ],
+          "what": "Log.d of username:password"
+        },
+        {
+          "id": "I8",
+          "file": "DoTransfer.java",
+          "class": [
+            "C_file_io",
+            "C_mitd"
+          ],
+          "what": "statement written to external storage"
+        },
+        {
+          "id": "I9",
+          "file": "DoLogin.java",
+          "class": [
+            "C13_leftover_creds"
+          ],
+          "what": "hardcoded devadmin login bypass in code"
+        },
+        {
+          "id": "I10",
+          "file": "AndroidManifest.xml",
+          "class": [
+            "C_allow_backup"
+          ],
+          "what": "allowBackup=true"
+        },
+        {
+          "id": "I11",
+          "file": "AndroidManifest.xml",
+          "class": [
+            "C_cleartext"
+          ],
+          "what": "cleartext http:// (engine only flags the explicit attribute: expected miss)"
+        },
+        {
+          "id": "I12",
+          "file": "AndroidManifest.xml",
+          "class": [
+            "C_exported_auth_bypass"
+          ],
+          "what": "exported PostLogin/DoTransfer/ChangePassword skip login (no class yet)"
+        }
+      ],
+      "negatives": [
+        "WrongLogin.java",
+        "FilePrefActivity.java"
+      ]
+    }
+  ]
+}

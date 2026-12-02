@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Write-up fixture app: one positive + one safe twin per Toshin/Oversecured class.
+     Every component is exported (or browsable) on purpose, so reachability is never the
+     discriminator: the twins differ from the positives only in the data flow. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.fx">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
+    <application android:label="fx">
+
+        <!-- C_webview_auth_leak -->
+        <activity android:name=".AuthWebActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="fx" android:host="auth" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".SafeAuthWebActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="fx" android:host="safeauth" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".CookieActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="fx" android:host="cookie" />
+            </intent-filter>
+        </activity>
+
+        <!-- C_share_stream -->
+        <activity android:name=".ShareActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".ShareTextActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <!-- C_launchanywhere: authenticators are bound via an exported service -->
+        <service android:name=".FxAuthService" android:exported="true">
+            <intent-filter>
+                <action android:name="android.accounts.AccountAuthenticator" />
+            </intent-filter>
+        </service>
+        <service android:name=".SafeAuthService" android:exported="true">
+            <intent-filter>
+                <action android:name="android.accounts.AccountAuthenticator" />
+            </intent-filter>
+        </service>
+
+        <!-- C_calling_pkg_trust -->
+        <activity android:name=".TrustCallerActivity" android:exported="true" />
+        <activity android:name=".VerifyCallerActivity" android:exported="true" />
+
+        <!-- C_setresult_intent -->
+        <activity android:name=".ResultActivity" android:exported="true" />
+        <activity android:name=".SafeResultActivity" android:exported="true" />
+
+        <!-- C5 intent redirection -->
+        <activity android:name=".ProxyActivity" android:exported="true" />
+        <activity android:name=".SafeProxyActivity" android:exported="true" />
+
+        <!-- C4 webview url -->
+        <activity android:name=".WebActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="fx" android:host="web" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".SafeWebActivity" android:exported="true" />
+
+        <!-- parseUri in shouldOverrideUrlLoading: hosts load the clients -->
+        <activity android:name=".IntentWebHostActivity" android:exported="true" />
+        <activity android:name=".SafeWebHostActivity" android:exported="true" />
+
+        <!-- C6 onActivityResult -> openInputStream (cross-method) -->
+        <activity android:name=".PickActivity" android:exported="true" />
+
+        <!-- providers -->
+        <provider android:name=".CallProvider" android:authorities="com.fx.call" android:exported="true" />
+        <provider android:name=".SafeCallProvider" android:authorities="com.fx.safecall" android:exported="true" />
+        <provider android:name=".FilesProvider" android:authorities="com.fx.files" android:exported="true" />
+        <provider android:name=".SafeFilesProvider" android:authorities="com.fx.safefiles" android:exported="true" />
+        <provider android:name=".SqlProvider" android:authorities="com.fx.sql" android:exported="true" />
+        <provider android:name=".SafeSqlProvider" android:authorities="com.fx.safesql" android:exported="true" />
+        <provider android:name=".ProxyProvider" android:authorities="com.fx.proxy" android:exported="true" />
+        <provider android:name=".SafeProxyProvider" android:authorities="com.fx.safeproxy" android:exported="true" />
+
+        <!-- C_sdk_exported: a third-party SDK component merged in exported -->
+        <activity android:name="com.thirdparty.sdk.SdkDeepLinkActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="fxsdk" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

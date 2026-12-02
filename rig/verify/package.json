@@ -1,0 +1,9 @@
+{
+  "name": "hunter-rig-verify",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Evidence rig — Playwright headless verifier (execution proof + screenshot) for the bug-hunting system",
+  "dependencies": {
+    "playwright": "^1.63.0"
+  }
+}

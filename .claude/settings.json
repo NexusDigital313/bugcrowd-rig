@@ -1,0 +1,22 @@
+{
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "filesystem": {
+      "allowWrite": ["/tmp", "/private/tmp"],
+      "denyRead": ["~/.config/bugcrowd-rig"]
+    },
+    "network": {
+      "allowedDomains": ["pypi.org", "files.pythonhosted.org", "registry.npmjs.org"],
+      "allowLocalBinding": true
+    }
+  },
+  "permissions": {
+    "deny": [
+      "Read(~/.config/bugcrowd-rig/**)",
+      "Edit(~/.config/bugcrowd-rig/**)",
+      "Write(~/.config/bugcrowd-rig/**)"
+    ]
+  }
+}
