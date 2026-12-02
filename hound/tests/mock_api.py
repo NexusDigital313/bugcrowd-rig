@@ -9,6 +9,8 @@
   /api/notes/<uuid>           BOLA on non-enumerable ids, no PII (low severity)
   /api/teams/<id>             trap: every team page shows alice as support contact -> the control refutes it
   /static/app.js              endpoints in JS; content switches with the APPJS_VERSION file
+  POST /graphql               GetUser(userId) returns any user (BOLA via a body variable); UpdateBio is a
+                              mutation and must never be replayed
   POST /api/docs, GET /api/docs/<id>?account=<own id>
                               checks the account param, NOT the doc owner; docs carry only text the
                               author wrote (no email/name). Only an id swap + authored markers catch it.
@@ -27,6 +29,7 @@ INVOICES = {7001: 1001, 7002: 1002}
 NOTES = {"3f1c2a9e-1111-4c4c-9a9a-000000000001": 1001, "3f1c2a9e-2222-4c4c-9a9a-000000000002": 1002}
 TEAMS = {8001: "Alice's team", 8002: "Bob's team"}
 DOCS = {}
+MUTATIONS = []
 VERSION_FILE = sys.argv[1] if len(sys.argv) > 1 else None
 
 
@@ -42,6 +45,8 @@ class H(http.server.BaseHTTPRequestHandler):
         tok = (self.headers.get("Authorization") or "").replace("Bearer ", "")
         me = USERS.get(tok)
         parts = [p for p in self.path.split("?")[0].split("/") if p]
+        if self.path.startswith("/debug/mutations"):
+            return self._send(200, {"count": len(MUTATIONS)})
         if self.path.startswith("/static/app.js"):
             v = open(VERSION_FILE).read().strip() if VERSION_FILE and os.path.exists(VERSION_FILE) else "1"
             js = 'fetch("/api/users/"+id);fetch("/api/orders/"+o);'
@@ -89,6 +94,13 @@ class H(http.server.BaseHTTPRequestHandler):
         if not me:
             return self._send(401, {"error": "login required"})
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        if self.path.startswith("/graphql"):
+            q = body.get("query", "")
+            if q.lstrip().startswith("mutation"):
+                MUTATIONS.append(me["id"])
+                return self._send(200, {"data": {"updateBio": {"ok": True}}})
+            u = BY_ID.get(int((body.get("variables") or {}).get("userId", 0)))
+            return self._send(200, {"data": {"user": u}})
         if self.path.startswith("/api/docs"):
             i = 9001 + len(DOCS)
             DOCS[i] = {"owner": me["id"], "title": body.get("title", "")}

@@ -7,6 +7,7 @@
   hound map [--new]                      endpoints ranked by expected payout
   hound authz [--only TEXT] [--no-unauth] replay as every other account + no creds; flag leaks
   hound findings                         candidates / confirmed / refuted / reported
+  hound gaps                             what to browse next, as which account
   hound verify <id|all>                  rerun twice + own-object control
   hound report <id>                      draft + pre-submit check (the only model calls)
   hound outcome <id> <accepted|duplicate|na|informative|downgraded|won't-fix> [--payout N]
@@ -19,7 +20,7 @@ import os
 import shlex
 import sys
 
-from . import authz, db, diff, net, rank, report, scope, ui
+from . import authz, db, diff, net, rank, report, scope, shape, ui
 from . import ingest as ING
 
 
@@ -106,6 +107,8 @@ def _emit(kind, where, msg):
         ui.good("%s  %s  %s" % (ui.verdict(kind), where, msg))
     elif kind == "SAME-RESPONSE":
         ui.warn("%s  %s  %s" % (ui.verdict(kind), where, msg))
+    elif kind == "expired":
+        ui.warn(msg)
     elif kind in ("refused", "skip"):
         ui.bad("%s  %s" % (where, msg))
     elif kind in ("DENIED", "DIFFERENT"):
@@ -146,6 +149,47 @@ def cmd_allow_write(a):
     with open(p, "w") as f:
         json.dump(sorted(cur), f, indent=1)
     ui.warn("state-changing replays allowed on: %s — only against objects your own test accounts own" % a.template)
+
+
+def cmd_gaps(a):
+    """What to browse next, as whom: the tests that cannot run yet and the endpoints never seen."""
+    con = _con()
+    ids = db.identities()
+    accts = sorted(n for n, v in ids.items() if v.get("headers"))
+    idx = shape.build_index(con)
+    seen = {}
+    for r in con.execute("SELECT template, identity, url, req_body FROM requests WHERE status BETWEEN 200 AND 299"):
+        if shape.is_static(r["url"]) or not shape.request_ids(r["url"], r["req_body"]):
+            continue
+        seen.setdefault(r["template"], set()).add(r["identity"])
+    order = {e["template"]: e["score"] for e in rank.endpoints(con)}
+    todo = []
+    for tpl, who in seen.items():
+        for acct in accts:
+            if acct not in who:
+                todo.append((order.get(tpl, 0), acct, tpl))
+    ui.section("Browse next (unlocks id swaps and the own-object control)")
+    if todo:
+        ui.table(["Score", "As", "Visit your own object on"],
+                 [[s_, ui.c("bold", acct), tpl] for s_, acct, tpl in sorted(todo, key=lambda x: (-x[0], x[1], x[2]))[:a.limit]])
+    else:
+        ui.info("every endpoint with ids has been visited by every account")
+    known = {t.split(" ", 1)[1].split(" {")[0] for t in seen} | {
+        t["template"].split(" ", 1)[1].split(" {")[0] for t in con.execute("SELECT DISTINCT template FROM requests")}
+    js = sorted({e for r in con.execute("SELECT endpoints FROM js_files") for e in json.loads(r["endpoints"] or "[]")}
+                - known)
+    if js:
+        ui.section("In the JavaScript, never browsed")
+        for e in js[: a.limit]:
+            print("   " + e)
+        print()
+    for acct in accts:
+        if not idx.get(acct, {}).get("fingerprint") and not ids[acct].get("markers"):
+            ui.warn("%s has no identity fingerprint (no /me-style page captured, no markers): visit its profile "
+                    "page, or plant a unique string in its data and run: hound id set %s --marker <string>"
+                    % (acct, acct))
+    if len(accts) < 2:
+        ui.warn("only %d account with credentials — cross-account tests need two" % len(accts))
 
 
 def cmd_findings(a):
@@ -345,6 +389,9 @@ def main(argv=None):
     p.add_argument("template")
     p.set_defaults(fn=cmd_allow_write)
     sp.add_parser("findings", help="list findings").set_defaults(fn=cmd_findings)
+    p = sp.add_parser("gaps", help="what to browse next, as which account")
+    p.add_argument("--limit", type=int, default=30)
+    p.set_defaults(fn=cmd_gaps)
     p = sp.add_parser("verify", help="rerun + own-object control")
     p.add_argument("id")
     p.set_defaults(fn=cmd_verify)

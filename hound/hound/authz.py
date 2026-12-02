@@ -85,7 +85,7 @@ def candidates(con, idx, all_ids, only=None, allow_write=()):
                          "AND status BETWEEN 200 AND 299 ORDER BY id DESC"):
         if shape.is_static(r["url"]) or (only and only not in r["template"]):
             continue
-        if r["method"] not in net.SAFE and r["template"] not in allow_write:
+        if not shape.is_read(r["method"], r["url"], r["req_body"]) and r["template"] not in allow_write:
             continue
         key = (r["template"], r["identity"])
         if key in seen:
@@ -104,6 +104,7 @@ def run(con, client, only=None, unauth=True, allow_write=(), on_event=None):
     emit = on_event or (lambda *a: None)
     actors = [n for n, v in all_ids.items() if v.get("headers")]
     results = []
+    fails, wins, stale = {}, {}, set()
     for r in candidates(con, idx, all_ids, only, allow_write):
         owner = r["identity"]
         others = [a for a in actors if a != owner] + (["unauth"] if unauth else [])
@@ -111,7 +112,9 @@ def run(con, client, only=None, unauth=True, allow_write=(), on_event=None):
             continue
         headers = json.loads(r["req_headers"] or "{}")
         body = r["req_body"] or None
-        write = r["method"] not in net.SAFE
+        write = not shape.is_read(r["method"], r["url"], body)
+        if owner in stale:
+            continue
         try:
             base = client.send(r["method"], r["url"], _as(headers, owner, all_ids), body, allow_write=write)
         except net.Refused as e:
@@ -119,7 +122,16 @@ def run(con, client, only=None, unauth=True, allow_write=(), on_event=None):
             continue
         if not 200 <= base["status"] < 300:
             emit("skip", r["template"], "baseline as %s returned %s" % (owner, base["status"]))
+            if base["status"] in (401, 403):
+                fails[owner] = fails.get(owner, 0) + 1
+                # endpoints that need no login still "work" with a dead token, so compare, don't require zero
+                if fails[owner] >= 2 and fails[owner] >= wins.get(owner, 0):
+                    stale.add(owner)
+                    emit("expired", owner, "%s's credentials look expired (its own requests now get %s). "
+                         "Re-capture a HAR or: hound id set %s --header 'Authorization: ...'"
+                         % (owner, base["status"], owner))
             continue
+        wins[owner] = wins.get(owner, 0) + 1
         bl = shape.leaves(base["body"])
         strong = strong_markers(bl, owner, idx, all_ids.get(owner, {}).get("markers") or [])
         for actor in others:
@@ -164,21 +176,27 @@ def run(con, client, only=None, unauth=True, allow_write=(), on_event=None):
                                "ORDER BY id DESC LIMIT 1", (r["template"], actor)).fetchone()
             if not mine or not strong:
                 continue
-            a_ids = {(w, k): v for w, k, v, _kind in shape.request_ids(r["url"]) if w in ("path", "query")}
+            a_ids = {(w, k): v for w, k, v, _kind in shape.request_ids(r["url"], r["req_body"])}
             tried = 0
-            for w, k, v, _kind in shape.request_ids(mine["url"]):
-                if w not in ("path", "query") or (w, k) not in a_ids or a_ids[(w, k)] == v or tried >= 4:
+            for w, k, v, _kind in shape.request_ids(mine["url"], mine["req_body"]):
+                if (w, k) not in a_ids or a_ids[(w, k)] == v or tried >= 4:
                     continue
                 if shape.owned_by(idx, a_ids[(w, k)]) != [owner]:
                     continue
-                url = shape.swap(mine["url"], w, k, a_ids[(w, k)])
-                if url == r["url"]:
+                url, sbody = mine["url"], mine["req_body"] or None
+                if w == "body":
+                    sbody = shape.swap_body(mine["req_body"], k, v, a_ids[(w, k)])
+                    if sbody is None:
+                        continue
+                else:
+                    url = shape.swap(mine["url"], w, k, a_ids[(w, k)])
+                if url == r["url"] and (sbody or None) == (r["req_body"] or None):
                     continue                      # identical to the plain replay above
                 tried += 1
                 mh = json.loads(mine["req_headers"] or "{}")
                 try:
-                    resp = client.send(mine["method"], url, _as(mh, actor, all_ids), mine["req_body"] or None,
-                                       allow_write=mine["method"] not in net.SAFE)
+                    resp = client.send(mine["method"], url, _as(mh, actor, all_ids), sbody,
+                                       allow_write=not shape.is_read(mine["method"], url, sbody))
                 except net.Refused as e:
                     emit("refused", r["template"], str(e))
                     break
@@ -188,7 +206,7 @@ def run(con, client, only=None, unauth=True, allow_write=(), on_event=None):
                 detail = {"url": url, "method": mine["method"], "baseline_status": base["status"],
                           "status": resp["status"], "strong_markers": len(strong), "markers_hit": hit[:10],
                           "pii": shape.has_pii(set(hit)), "request_id": r["id"], "swap": True,
-                          "actor_request_id": mine["id"], "swapped": "%s %s" % (w, k)}
+                          "actor_request_id": mine["id"], "swapped": "%s %s" % (w, k), "swap_body": sbody}
                 cur = con.execute("INSERT INTO tests (kind, template, request_id, owner, actor, verdict, detail, ts) "
                                   "VALUES ('authz-swap',?,?,?,?,?,?,?)",
                                   (r["template"], r["id"], owner, actor, verdict, json.dumps(detail), db.now()))
@@ -218,21 +236,21 @@ def verify(con, client, fid, on_event=None):
     ev = json.loads(f["evidence"])
     r = con.execute("SELECT * FROM requests WHERE id=?", (ev["request_id"],)).fetchone()
     headers = json.loads(r["req_headers"] or "{}")
-    write = r["method"] not in net.SAFE
+    write = not shape.is_read(r["method"], r["url"], r["req_body"])
     base = client.send(r["method"], r["url"], _as(headers, f["owner"], all_ids), r["req_body"] or None,
                        allow_write=write)
     strong = strong_markers(shape.leaves(base["body"]), f["owner"], idx,
                             all_ids.get(f["owner"], {}).get("markers") or [])
     checks = []
     proof = {}
-    probe_url, probe_req = r["url"], r
+    probe_url, probe_req, probe_body = r["url"], r, r["req_body"] or None
     if ev.get("swap"):
         probe_req = con.execute("SELECT * FROM requests WHERE id=?", (ev["actor_request_id"],)).fetchone()
-        probe_url = ev["url"]
+        probe_url, probe_body = ev["url"], ev.get("swap_body") or probe_req["req_body"] or None
     ph = json.loads(probe_req["req_headers"] or "{}")
     for i in (1, 2):
         sent = _as(ph, f["actor"], all_ids)
-        resp = client.send(probe_req["method"], probe_url, sent, probe_req["req_body"] or None, allow_write=write)
+        resp = client.send(probe_req["method"], probe_url, sent, probe_body, allow_write=write)
         if i == 1:
             proof["actor_request"] = transcript(probe_req["method"], probe_url, sent, f["actor"], resp, all_ids)
         hit = strong & shape.leaves(resp["body"])
@@ -252,7 +270,8 @@ def verify(con, client, fid, on_event=None):
     else:
         ch = json.loads(ctl_req["req_headers"] or "{}")
         resp = client.send(ctl_req["method"], ctl_req["url"], _as(ch, f["actor"], all_ids),
-                           ctl_req["req_body"] or None, allow_write=ctl_req["method"] not in net.SAFE)
+                           ctl_req["req_body"] or None,
+                           allow_write=not shape.is_read(ctl_req["method"], ctl_req["url"], ctl_req["req_body"]))
         leak = strong & shape.leaves(resp["body"])
         proof["control_request"] = transcript(ctl_req["method"], ctl_req["url"], _as(ch, f["actor"], all_ids),
                                               f["actor"], resp, all_ids, cap=600)

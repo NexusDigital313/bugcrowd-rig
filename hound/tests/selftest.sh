@@ -30,7 +30,7 @@ python3 "$HERE/make_har.py" "$PORT" "$TMP" && ok "captured alice.har + bob.har" 
 echo "== workspace + import =="
 hound init acme --scope 127.0.0.1 >/dev/null && ok "init acme" || no "init failed"
 OUT="$(hound import "$TMP/alice.har" --as alice)"
-case "$OUT" in *"10 requests imported"*"1 out-of-scope"*) ok "alice: 10 in scope, third-party CDN skipped";; *) no "alice import: $OUT";; esac
+case "$OUT" in *"12 requests imported"*"1 out-of-scope"*) ok "alice: 12 in scope, third-party CDN skipped";; *) no "alice import: $OUT";; esac
 hound import "$TMP/bob.har" --as bob >/dev/null
 [ "$(stat -c %a "$HOUND_HOME/programs/acme/identities.json" 2>/dev/null || stat -f %Lp "$HOUND_HOME/programs/acme/identities.json")" = 600 ] \
   && ok "credentials file is 0600" || no "identities.json permissions"
@@ -71,6 +71,18 @@ has BOLA /api/teams/ bob && ok "teams trap raised as a candidate (expected befor
   && ok "docs: plain replay is DENIED (account param mismatch)" || no "docs replay not denied"
 has BOLA /api/docs/ bob && ok "docs: id swap inside bob's own request reads alice's doc (authored-content marker)" || no "docs swap BOLA missed"
 
+has BOLA '{query GetUser}' bob && ok "GraphQL: GetUser is its own endpoint; bob reads alice via the userId variable" || no "graphql BOLA missed"
+[ -z "$(q "SELECT id FROM tests WHERE template LIKE '%UpdateBio%'")" ] && ok "GraphQL mutation never replayed" || no "mutation was replayed"
+[ "$(curl -s "http://127.0.0.1:$PORT/debug/mutations" | python3 -c 'import json,sys; print(json.load(sys.stdin)["count"])')" = 1 ] \
+  && ok "server saw only the one mutation alice made while browsing" || no "server got extra mutations"
+python3 -c "
+import sys; sys.path.insert(0, '$ROOT')
+from hound import net
+b = '{\"query\": \"mutation X { del { ok } }\"}'
+try:
+    net.Client().send('POST', 'http://127.0.0.1:$PORT/graphql', body=b); sys.exit(1)
+except net.Refused: sys.exit(0)" && ok "net refuses a GraphQL mutation without allow-write" || no "mutation not refused"
+
 echo "== verify: rerun + own-object control =="
 hound verify all > "$TMP/verify.out"; sed 's/^/    | /' "$TMP/verify.out" | tail -14
 st(){ q "SELECT status FROM findings WHERE template LIKE '%$1%' AND actor='$2'"; }
@@ -85,6 +97,11 @@ echo 2 > "$TMP/appjs_version"
 OUT="$(hound js)"
 case "$OUT" in *"/api/v2/export/{var}"*) ok "new JS endpoint detected after a deploy";; *) no "js diff: $OUT";; esac
 hound diff | grep -q '/api/internal/flags' && ok "diff lists what is new since the snapshot" || no "diff"
+
+echo "== gaps: what to browse next =="
+OUT="$(hound gaps)"
+printf '%s\n' "$OUT" | grep -q 'bob.*/api/public/products' && ok "gaps: bob should visit products to unlock swaps/control" || no "gaps missed products: $OUT"
+printf '%s\n' "$OUT" | grep -q '/api/v2/export' && ok "gaps: JS endpoint never browsed is listed" || no "gaps missed JS endpoint"
 
 echo "== report + pre-submit check + outcome memory =="
 FU="$(q "SELECT id FROM findings WHERE template LIKE '%/api/users/%' AND actor='bob'")"
@@ -107,6 +124,9 @@ import json,sys; L=[json.loads(l) for l in open('$STUB_LOG')]
 sys.exit(0 if L and all(x['tools_empty'] and not x['api_key_seen'] for x in L) else 1)" \
   && ok "model calls: no tools, no API key" || no "model call had tools or API key"
 hound stats | grep -q 'BOLA' && ok "stats shows triage history" || no "stats"
+hound id set alice --header "Authorization: Bearer expired-token" >/dev/null
+OUT="$(hound authz 2>&1)"
+case "$OUT" in *"alice's credentials look expired"*) ok "expired credentials detected and named";; *) no "expired creds not detected";; esac
 N="$(q "SELECT COUNT(*) FROM tests")"; [ "$N" -gt 0 ] && ok "$N comparisons logged, 0 model calls during find/verify" || no "no tests logged"
 
 echo

@@ -48,7 +48,7 @@ def import_har(path, identity, keep_oos=False):
                 creds[k] = v                        # latest wins
         method = req.get("method", "GET").upper()
         body = (req.get("postData") or {}).get("text") or ""
-        tpl = shape.template(method, url)
+        tpl = shape.template(method, url, body)
         from urllib.parse import urlsplit
         p = urlsplit(url)
         con.execute("INSERT INTO requests (identity, method, url, host, path, query, req_headers, req_body, "

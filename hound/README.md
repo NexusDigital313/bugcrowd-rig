@@ -14,7 +14,8 @@ overstated. So hound:
    in B's 2xx response. Public data (same response, no identity values) is never a finding.
    It also **swaps ids**: B's own request with one of A's object ids put in its place, which catches
    endpoints that check a session/account parameter but not the object. Markers include **content A
-   wrote** (text it submitted in POST/PUT bodies), so leaks with no email or name are caught too.
+   wrote** (text it submitted in POST/PUT bodies), so leaks with no email or name are caught too. Swaps
+   cover ids in the path, the query and JSON bodies, including GraphQL variables.
 2. **Confirms with a control.** A candidate is rerun twice, then the actor fetches its *own* object on the
    same endpoint. If that also shows A's values, they are boilerplate and the candidate is refuted.
 3. **Ranks by expected payout.** Enumerable ids, sensitive nouns, PII and newness first.
@@ -35,6 +36,7 @@ hound map                 # endpoints by expected value
 hound authz               # replay as the other account + no creds
 hound verify all          # rerun + own-object control
 hound findings
+hound gaps                # what to browse next, as which account (unlocks swaps + controls)
 hound report 3            # draft + pre-submit check  -> ~/.hound/programs/acme/reports/F3.md
 hound outcome 3 accepted --payout 750
 hound snap; hound js; hound diff     # next week: what changed
@@ -55,8 +57,10 @@ Optional: `~/.hound/programs/<p>/brief.md` (program rules, known issues) is read
 - Replays captured requests; it does not invent new ones. Coverage = what you browsed.
 - Markers come from `/me`-style responses and from content each account submitted. Planting unique text
   in every editable field of each test account (profile, notes, addresses) raises recall the most.
-- ID swaps cover path and query ids; ids inside JSON bodies and GraphQL operations are not swapped yet.
+- GraphQL: each operation is its own endpoint; queries are replayed and their variables swapped,
+  mutations and persisted queries (no query text) never are.
+- Writes are not tested unless you opt an endpoint in with `hound allow-write`.
 - No chaining yet (IDOR → token → ATO); severity is the floor the evidence supports.
 
-Test: `sh tests/selftest.sh` (39 checks against a deliberately buggy local API, including a trap the
+Test: `sh tests/selftest.sh` (46 checks against a deliberately buggy local API, including a trap the
 control must refute).

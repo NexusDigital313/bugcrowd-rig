@@ -9,7 +9,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import scope
+from . import scope, shape
 
 RATE = float(os.environ.get("HOUND_RATE", "2"))           # requests per second, per run
 CAP = int(os.environ.get("HOUND_CAP", "300"))             # requests per run
@@ -38,7 +38,7 @@ class Client:
         ok, why = scope.check(url)
         if not ok:
             raise Refused("scope: " + why)
-        if method not in SAFE and not allow_write:
+        if not shape.is_read(method, url, body) and not allow_write:
             raise Refused("%s is state-changing; not allowed for this endpoint (hound allow-write)" % method)
         if self.sent >= self.cap:
             raise Refused("request cap reached (%d this run; HOUND_CAP)" % self.cap)

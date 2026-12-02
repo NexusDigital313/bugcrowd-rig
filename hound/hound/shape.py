@@ -31,15 +31,80 @@ def seg_kind(seg):
     return None
 
 
-def template(method, url):
-    """'GET api.x.com /users/{int}/orders' — the endpoint, with object ids abstracted."""
+def template(method, url, body=None):
+    """'GET api.x.com /users/{int}/orders' — the endpoint, with object ids abstracted. A GraphQL call is
+    one endpoint per operation: 'POST api.x.com /graphql {query GetUser}'."""
     p = urlsplit(url)
     segs = [s for s in p.path.split("/") if s]
     out = []
     for s in segs:
         k = seg_kind(s)
         out.append("{%s}" % k if k else s)
-    return "%s %s /%s" % (method.upper(), (p.hostname or "").lower(), "/".join(out))
+    t = "%s %s /%s" % (method.upper(), (p.hostname or "").lower(), "/".join(out))
+    op = gql_op(url, body)
+    if op:
+        t += " {%s %s}" % op
+    return t
+
+
+_GQL_HEAD = re.compile(r"^\s*(query|mutation|subscription)?\s*([A-Za-z_][A-Za-z0-9_]*)?", re.S)
+
+
+def _gql_body(body):
+    try:
+        d = json.loads(body) if body else None
+    except (ValueError, TypeError):
+        return None
+    return d if isinstance(d, dict) and ("query" in d or "operationName" in d) else None
+
+
+def gql_op(url, body):
+    """(type, name) for a GraphQL request body, else None. type is query / mutation / subscription /
+    unknown (persisted query with no query text)."""
+    d = _gql_body(body)
+    if d is None:
+        return None
+    q = d.get("query")
+    if not isinstance(q, str):
+        return ("unknown", d.get("operationName") or "anonymous")
+    q = re.sub(r"#[^\n]*", "", q)
+    m = _GQL_HEAD.match(q)
+    kind = (m.group(1) if m and m.group(1) else "query" if q.lstrip().startswith("{") else "unknown")
+    name = d.get("operationName") or (m.group(2) if m and m.group(1) else None) or "anonymous"
+    return (kind, name)
+
+
+def is_read(method, url, body=None):
+    """Safe to replay: GET/HEAD/OPTIONS, or a GraphQL POST whose text is a query (never a mutation, never
+    a persisted query we cannot read)."""
+    method = (method or "").upper()
+    if method in ("GET", "HEAD", "OPTIONS"):
+        return True
+    op = gql_op(url, body) if method == "POST" else None
+    return bool(op) and op[0] == "query" and "mutation" not in _gql_body(body).get("query", "")
+
+
+def swap_body(body, key, old, new):
+    """JSON body with every value under `key` equal to `old` replaced by `new` (type kept for ints)."""
+    try:
+        obj = json.loads(body)
+    except (ValueError, TypeError):
+        return None
+    hit = [False]
+
+    def walk(o):
+        if isinstance(o, dict):
+            for k, v in o.items():
+                if k == key and not isinstance(v, (dict, list)) and str(v) == old:
+                    o[k] = int(new) if isinstance(v, int) and str(new).isdigit() else new
+                    hit[0] = True
+                else:
+                    walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    walk(obj)
+    return json.dumps(obj) if hit[0] else None
 
 
 def is_static(url):

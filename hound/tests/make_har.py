@@ -38,6 +38,15 @@ for who, paths in PATHS.items():
                                                       headers=dict(h, **{"Content-Type": "application/json"})))
     entries.append(entry(base + "/api/docs", h, r.status, r.read().decode(), "application/json", "POST", post))
     paths = paths + ["/api/docs/%d?account=%d" % (doc, uid)]
+    gql = [json.dumps({"operationName": "GetUser", "variables": {"userId": uid},
+                       "query": "query GetUser($userId: Int!) { user(id: $userId) { id email name } }"})]
+    if who == "alice":
+        gql.append(json.dumps({"operationName": "UpdateBio", "variables": {"bio": "Kestrel fan"},
+                               "query": "mutation UpdateBio($bio: String!) { updateBio(bio: $bio) { ok } }"}))
+    for g in gql:
+        r = urllib.request.urlopen(urllib.request.Request(base + "/graphql", data=g.encode(), method="POST",
+                                                          headers=dict(h, **{"Content-Type": "application/json"})))
+        entries.append(entry(base + "/graphql", h, r.status, r.read().decode(), "application/json", "POST", g))
     for p in paths:
         req = urllib.request.Request(base + p, headers=h)
         try:
