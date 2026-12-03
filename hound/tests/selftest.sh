@@ -153,6 +153,15 @@ grep -q 'pull /data/app/com.acme/split_config' "$FAKE_LOG" && grep -q 'install-m
 OUT="$(hound hunt 2>&1)"
 case "$OUT" in *"alice-"*"→ alice"*) ok "hunt with no folder reads ~/hars/<program>; account from the file name";; *) no "hunt default folder: $(printf '%s' "$OUT" | head -3)";; esac
 
+echo "== help: command list + the next step =="
+H="$(hound help)"
+case "$H" in *"hound capture <account>"*"Android: use the app"*"hound report <id>"*"after triage"*) ok "help lists each command with when to use it";; *) no "help: $H";; esac
+case "$H" in *"next: "*) ok "help ends with the next step for where you are";; *) no "no next step";; esac
+H="$(HOUND_HOME="$TMP/empty" hound help)"
+case "$H" in *"next: hound init"*) ok "fresh install: next step is hound init";; *) no "fresh next: $(printf '%s' "$H" | tail -2)";; esac
+H="$(hound 2>&1 </dev/null)"
+case "$H" in *"Commands"*"next: "*) ok "plain 'hound' shows status + the command list";; *) no "plain hound: $(printf '%s' "$H" | head -3)";; esac
+
 echo
 echo "hound selftest: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

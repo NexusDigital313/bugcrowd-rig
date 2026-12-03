@@ -131,13 +131,6 @@ elif ask "Install mitmproxy's certificate as a system certificate inside the \"$
   run "$ADB" emu kill
 fi
 
-cat <<EOF
-
-$(b "Done.") What you type from now on:
-  hound init <program> --scope <host>      once per program
-  hound apk <package>                      copy the app from your phone (USB debugging on) to the emulator
-  hound capture alice                      record yourself using the app as alice; press Enter when done
-  hound capture bob                        same as bob
-  hound hunt                               test everything you recorded
-Websites: save a HAR from Chrome instead of capture (see README).
-EOF
+echo
+good "Setup done. Here is what you type from now on (run 'hound' any time to see it again):"
+"$ROOT/bin/hound" help

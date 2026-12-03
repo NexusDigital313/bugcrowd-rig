@@ -238,6 +238,8 @@ def cmd_hunt(a):
     conf = [r["id"] for r in con.execute("SELECT id FROM findings WHERE status='confirmed' AND outcome IS NULL")]
     if conf:
         ui.good("confirmed: %s → hound report <id>" % ", ".join(map(str, conf)))
+    cmd, why = next_step()
+    print(ui.c("green", "[>]") + " next: " + ui.c("bold", cmd) + ui.c("dim", "   (" + why + ")"))
 
 
 def cmd_setup(a):
@@ -398,6 +400,87 @@ def cmd_status(a):
     ])
 
 
+GUIDE = [
+    ("Start", [
+        ("hound setup", "once per Mac: installs everything, asks before each step"),
+        ("hound init <program> --scope <host>", "once per program, hosts from its scope page"),
+        ("hound use <program>", "switch between programs"),
+    ]),
+    ("Record (one per test account)", [
+        ("hound apk <package>", "Android: app not on the emulator yet (phone on USB)"),
+        ("hound capture <account>", "Android: use the app as that account, press Enter when done"),
+        ("Chrome → Save all as HAR", "websites: save as ~/hars/<program>/<account>.har"),
+    ]),
+    ("Hunt", [
+        ("hound hunt", "after recording; rerun any time you record more"),
+        ("hound gaps", "what to browse next, as which account"),
+        ("hound findings", "list what was found and its status"),
+    ]),
+    ("Report", [
+        ("hound report <id>", "a finding says confirmed: draft + pre-submit check"),
+        ("hound outcome <id> <result> [--payout N]", "after triage: accepted, duplicate, na, informative"),
+    ]),
+    ("Every week", [
+        ("hound snap", "save today's endpoints as the baseline"),
+        ("hound js · hound diff", "later: see what the app added since"),
+    ]),
+    ("Anytime", [
+        ("hound status · hound stats · hound log", "where you are · your triage record · history"),
+        ("hound id", "check each account has a login (re-set an expired one here)"),
+    ]),
+]
+
+
+def next_step():
+    """The one thing to do now, from the current state."""
+    import glob
+    import hashlib
+    name = db.current()
+    if not name:
+        return "hound init <program> --scope <host>", "no program yet"
+    con = _con()
+    folder = os.path.join(os.environ.get("HOUND_HARS") or os.path.expanduser("~/hars"), name)
+    hars = sorted(glob.glob(os.path.join(folder, "*.har")))
+    done = {r[0] for r in con.execute("SELECT sha256 FROM imports")}
+    fresh = [h for h in hars if hashlib.sha256(open(h, "rb").read()).hexdigest() not in done]
+    accts = [n for n, v in db.identities().items() if v.get("headers")]
+    reports = os.path.join(db.pdir(), "reports")
+    if fresh:
+        return "hound hunt", "%d new recording%s in %s" % (len(fresh), "" if len(fresh) == 1 else "s", folder)
+    if not accts:
+        return "hound capture alice", "nothing recorded yet (websites: save alice.har into %s)" % folder
+    if len(accts) < 2:
+        return "hound capture bob", "only one account recorded; cross-account tests need two"
+    if con.execute("SELECT 1 FROM findings WHERE status='candidate'").fetchone():
+        return "hound hunt", "unconfirmed findings waiting for their double-check"
+    for r in con.execute("SELECT id FROM findings WHERE status='confirmed' AND outcome IS NULL ORDER BY id"):
+        if not os.path.exists(os.path.join(reports, "F%d.md" % r["id"])):
+            return "hound report %d" % r["id"], "finding %d is confirmed and has no report yet" % r["id"]
+    for r in con.execute("SELECT id FROM findings WHERE outcome IS NULL ORDER BY id"):
+        if os.path.exists(os.path.join(reports, "F%d.md" % r["id"])):
+            return ("hound outcome %d accepted" % r["id"],
+                    "after Bugcrowd triages finding %d, record what happened (accepted/duplicate/na/...)" % r["id"])
+    if not con.execute("SELECT 1 FROM snapshots").fetchone():
+        return "hound snap", "save a baseline so next week's diff shows what changed"
+    return "hound gaps", "browse what it lists as each account, record again, then hound hunt"
+
+
+def cmd_guide(a):
+    ui.section("Commands")
+    w = max(len(c) for _g, rows in GUIDE for c, _w in rows)
+    for group, rows in GUIDE:
+        print("   " + ui.c("bold", group))
+        for cmd, when in rows:
+            print("     %s  %s" % (ui.c("cyan", cmd.ljust(w)), when))
+        print()
+    try:
+        cmd, why = next_step()
+        print(ui.c("green", "[>]") + " next: " + ui.c("bold", cmd) + ui.c("dim", "   (" + why + ")"))
+    except SystemExit:
+        pass
+    print()
+
+
 def cmd_console(a):
     try:
         import readline
@@ -409,7 +492,8 @@ def cmd_console(a):
     except ImportError:
         readline = hist = None
     cmd_status(a)
-    ui.info("commands: init use import id map authz verify findings report outcome js snap diff stats log · exit")
+    cmd_guide(a)
+    ui.info("type a command without 'hound' (e.g. hunt), 'help' for this list, 'exit' to leave")
     while True:
         name = db.current()
         prompt = ui.c("bold", "hound") + ((" (" + ui.c("red", name) + ")") if name else "") + " > "
@@ -423,7 +507,7 @@ def cmd_console(a):
         if not line:
             continue
         try:
-            main(shlex.split(line if line not in ("help", "?") else "--help"))
+            main(shlex.split(line[6:] if line.startswith("hound ") else line if line not in ("?",) else "help"))
         except SystemExit:
             pass
         except KeyboardInterrupt:
@@ -467,6 +551,7 @@ def main(argv=None):
     p = sp.add_parser("allow-write", help="allow state-changing replays on one endpoint template")
     p.add_argument("template")
     p.set_defaults(fn=cmd_allow_write)
+    sp.add_parser("help", help="command list, when to use each, and your next step").set_defaults(fn=cmd_guide)
     sp.add_parser("setup", help="install/check everything (asks before each step)").set_defaults(fn=cmd_setup)
     p = sp.add_parser("capture", help="android: record the app's traffic as one account")
     p.add_argument("account")
@@ -509,6 +594,6 @@ def main(argv=None):
         if sys.stdin.isatty() and sys.stdout.isatty():
             return cmd_console(a)
         cmd_status(a)
-        ap.print_help()
+        cmd_guide(a)
         return
     a.fn(a)
