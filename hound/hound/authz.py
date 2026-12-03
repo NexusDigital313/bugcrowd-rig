@@ -230,7 +230,7 @@ def verify(con, client, fid, on_event=None):
     emit = on_event or (lambda *a: None)
     f = con.execute("SELECT * FROM findings WHERE id=?", (fid,)).fetchone()
     if not f:
-        return None, "no finding %s" % fid
+        raise LookupError("no finding %s" % fid)
     all_ids = db.identities()
     idx = shape.build_index(con)
     ev = json.loads(f["evidence"])
@@ -241,6 +241,20 @@ def verify(con, client, fid, on_event=None):
                        allow_write=write)
     strong = strong_markers(shape.leaves(base["body"]), f["owner"], idx,
                             all_ids.get(f["owner"], {}).get("markers") or [])
+    if not 200 <= base["status"] < 300 or not strong:
+        # the owner's own request failed (expired login, network): that proves nothing about the bug
+        why = ("%s's own request returned %s — refresh %s's login (hound id), then verify again"
+               % (f["owner"], base["status"] or base.get("error", "no response"), f["owner"])
+               if not 200 <= base["status"] < 300 else
+               "%s's response no longer contains its identity markers — re-capture %s, then verify again"
+               % (f["owner"], f["owner"]))
+        checks = [{"check": "owner baseline", "status": base["status"], "pass": None, "note": why}]
+        ev["verify"] = {"ts": db.now(), "checks": checks}
+        con.execute("UPDATE findings SET evidence=? WHERE id=?", (json.dumps(ev), fid))
+        db.event(con, "VERIFY finding=%s -> candidate (owner baseline %s)" % (fid, base["status"]))
+        con.commit()
+        emit("verify", f["template"], why)
+        return "candidate", checks
     checks = []
     proof = {}
     probe_url, probe_req, probe_body = r["url"], r, r["req_body"] or None

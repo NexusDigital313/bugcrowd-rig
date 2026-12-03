@@ -57,12 +57,13 @@ def cmd_use(a):
 
 
 def cmd_import(a):
+    a.as_ = check_account(a.as_) if a.as_ != "anon" else a.as_
     kept, skipped, creds = ING.import_har(a.file, a.as_)
     ui.good("%d requests imported as %s" % (kept, ui.c("bold", a.as_)))
     if skipped:
         ui.warn("%d out-of-scope requests skipped" % skipped)
     if creds:
-        ui.info("credentials for %s taken from the capture: %s (stored 0600, never printed)"
+        ui.info("login for %s updated from the capture: %s (stored 0600, never printed)"
                 % (a.as_, ", ".join(creds)))
     elif a.as_ != "anon":
         ui.warn("no auth headers found for %s — set them: hound id set %s --header 'Authorization: ...'"
@@ -195,6 +196,21 @@ def cmd_gaps(a):
         ui.warn("only %d account with credentials — cross-account tests need two" % len(accts))
 
 
+def account_from_file(path):
+    """alice.har -> alice; alice-20261203-101500.har (hound capture) -> alice; admin-alice.har -> admin-alice."""
+    import re as _re
+    stem = os.path.splitext(os.path.basename(path))[0]
+    return _re.sub(r"-\d{8}-\d{6}$", "", stem).lower()
+
+
+def check_account(name):
+    import re as _re
+    if not _re.fullmatch(r"[a-z0-9][a-z0-9_]*(-[a-z0-9_]+)*", name.lower()) or _re.search(r"-\d{8}-\d{6}$", name):
+        ui.err("account names: letters, digits, _ and - only (e.g. alice, admin-bob)")
+        sys.exit(2)
+    return name.lower()
+
+
 def cmd_hunt(a):
     """The whole loop in one command: import new HARs (file name = account), test, verify, report back."""
     import glob
@@ -204,16 +220,22 @@ def cmd_hunt(a):
     default = os.path.join(os.environ.get("HOUND_HARS") or os.path.expanduser("~/hars"), db.current() or "")
     for src in a.paths or [default]:
         src = os.path.expanduser(src)
-        files += sorted(glob.glob(os.path.join(src, "*.har"))) if os.path.isdir(src) else [src]
+        if os.path.isdir(src):
+            files += sorted(glob.glob(os.path.join(src, "*.har")))
+        elif os.path.isfile(src):
+            files.append(src)
+        else:
+            ui.warn("%s does not exist yet" % src)
     new = 0
     for f in files:
         sha = hashlib.sha256(open(f, "rb").read()).hexdigest()
         if con.execute("SELECT 1 FROM imports WHERE sha256=?", (sha,)).fetchone():
             continue
-        who = os.path.splitext(os.path.basename(f))[0].split("-")[0].split(".")[0].lower()
+        who = account_from_file(f)
         kept, skipped, creds = ING.import_har(f, who)
-        con.execute("INSERT INTO imports VALUES (?, ?, ?, ?)", (sha, f, who, db.now()))
-        con.commit()
+        if kept:                      # a file that matched nothing in scope is retried after a scope fix
+            con.execute("INSERT INTO imports VALUES (?, ?, ?, ?)", (sha, f, who, db.now()))
+            con.commit()
         new += 1
         ui.good("%s → %s: %d requests%s%s" % (os.path.basename(f), ui.c("bold", who), kept,
                                              ", %d out of scope skipped" % skipped if skipped else "",
@@ -255,7 +277,7 @@ def cmd_capture(a):
         ui.err("no program — hound init <name> --scope <host>")
         sys.exit(2)
     try:
-        har, n = android.capture(a.account.lower(), name, say=ui.info, warn=ui.warn)
+        har, n = android.capture(check_account(a.account), name, say=ui.info, warn=ui.warn)
     except android.AndroidError as e:
         ui.err(str(e))
         sys.exit(1)
@@ -287,6 +309,9 @@ def cmd_findings(a):
 
 def cmd_verify(a):
     con = _con()
+    if a.id != "all" and not a.id.isdigit():
+        ui.err("verify takes a finding id (see hound findings) or 'all'")
+        sys.exit(2)
     ids = [r["id"] for r in con.execute("SELECT id FROM findings WHERE status='candidate'")] if a.id == "all" \
         else [int(a.id)]
     if not ids:
@@ -297,7 +322,7 @@ def cmd_verify(a):
         ui.info("finding %d" % fid)
         try:
             status, checks = authz.verify(con, client, fid, on_event=_emit)
-        except net.Refused as e:
+        except (net.Refused, LookupError) as e:
             ui.bad(str(e))
             continue
         for ch in checks or []:
@@ -512,6 +537,8 @@ def cmd_console(a):
             pass
         except KeyboardInterrupt:
             print()
+        except Exception as e:                  # one bad command must not end the console
+            ui.err("%s: %s" % (type(e).__name__, e))
     if readline and hist:
         try:
             readline.write_history_file(hist)

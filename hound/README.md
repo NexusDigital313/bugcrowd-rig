@@ -87,5 +87,5 @@ Optional: `~/.hound/programs/<p>/brief.md` (program rules, known issues) is read
 - Writes are not tested unless you opt an endpoint in with `hound allow-write`.
 - No chaining yet (IDOR → token → ATO); severity is the floor the evidence supports.
 
-Test: `sh tests/selftest.sh` (54 checks against a deliberately buggy local API, including a trap the
+Test: `sh tests/selftest.sh` (71 checks against a deliberately buggy local API, including a trap the
 control must refute).

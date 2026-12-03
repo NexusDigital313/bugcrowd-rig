@@ -61,8 +61,9 @@ def import_har(path, identity, keep_oos=False):
     if identity != "anon":
         ids = db.identities()
         cur = ids.setdefault(identity, {"headers": {}, "markers": []})
-        if creds and not cur.get("pinned"):
+        if creds:                                   # the newest capture is the freshest login
             cur["headers"] = creds
+            cur.pop("pinned", None)
         db.save_identities(ids)
     db.event(con, "IMPORT %s as=%s kept=%d skipped_oos=%d auth_headers=%s"
              % (path, identity, kept, skipped, ",".join(sorted(creds)) or "-"))

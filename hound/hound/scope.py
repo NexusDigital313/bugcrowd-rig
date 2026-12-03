@@ -14,11 +14,19 @@ def _lines(path):
         return []
 
 
-def _match(host, pat):
-    pat = pat.split("://")[-1].split("/")[0].split(":")[0]
-    if pat.startswith("*."):
-        return host == pat[2:] or host.endswith(pat[1:])
-    return host == pat
+def _match(host, pat, path="/"):
+    """host and (if the pattern has one) path prefix. 'acme.com/api/*' allows /api and /api/... only."""
+    body = pat.split("://")[-1]
+    hpart, _, ppart = body.partition("/")
+    hpart = hpart.split(":")[0]
+    if hpart.startswith("*."):
+        hostok = host == hpart[2:] or host.endswith(hpart[1:])
+    else:
+        hostok = host == hpart
+    if not hostok:
+        return False
+    prefix = "/" + ppart.rstrip("*").rstrip("/") if ppart.strip("*/") else ""
+    return not prefix or path == prefix or path.startswith(prefix + "/")
 
 
 def check(url, program=None):
@@ -32,11 +40,12 @@ def check(url, program=None):
     oos = _lines(os.path.join(d, "oos.txt"))
     if not scope:
         return False, "scope.txt is empty — nothing is in scope"
+    path = (parts.path or "/").lower()
     for p in oos:
-        if _match(host, p):
+        if _match(host, p, path):
             return False, "out of scope (%s)" % p
     for p in scope:
-        if _match(host, p):
+        if _match(host, p, path):
             return True, "in scope (%s)" % p
     return False, "%s is not in scope.txt" % host
 

@@ -45,6 +45,8 @@ class H(http.server.BaseHTTPRequestHandler):
         tok = (self.headers.get("Authorization") or "").replace("Bearer ", "")
         me = USERS.get(tok)
         parts = [p for p in self.path.split("?")[0].split("/") if p]
+        if self.path.startswith("/debug/headers"):
+            return self._send(200, {k.lower(): v for k, v in self.headers.items()})
         if self.path.startswith("/debug/mutations"):
             return self._send(200, {"count": len(MUTATIONS)})
         if self.path.startswith("/static/app.js"):

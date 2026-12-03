@@ -162,6 +162,70 @@ case "$H" in *"next: hound init"*) ok "fresh install: next step is hound init";;
 H="$(hound 2>&1 </dev/null)"
 case "$H" in *"Commands"*"next: "*) ok "plain 'hound' shows status + the command list";; *) no "plain hound: $(printf '%s' "$H" | head -3)";; esac
 
+echo "== review fixes =="
+hound use acme >/dev/null
+# 1: owner's login expired -> verify must not refute a real finding
+FU="$(q "SELECT id FROM findings WHERE template LIKE '%/api/users/%' AND actor='bob'")"
+hound id set alice --header "Authorization: Bearer expired-token" >/dev/null
+OUT="$(hound verify "$FU" 2>&1)"
+[ "$(q "SELECT status FROM findings WHERE id=$FU")" != refuted ] && case "$OUT" in *"refresh alice's login"*) true;; *) false;; esac \
+  && ok "verify with an expired owner login leaves the finding alone and says why" || no "verify refuted on a dead baseline: $OUT"
+# 6: a new capture replaces a pinned login
+hound import "$TMP/alice.har" --as alice >/dev/null
+python3 -c "import json,sys; d=json.load(open('$HOUND_HOME/programs/acme/identities.json')); sys.exit(0 if d['alice']['headers'].get('Authorization')=='Bearer tok-alice' else 1)" \
+  && ok "re-capturing replaces a login set by hand" || no "pinned login not replaced"
+# 10: bad ids
+OUT="$(hound verify 999 2>&1)"; case "$OUT" in *"no finding 999"*) ok "verify 999 → 'no finding 999'";; *) no "verify 999: $OUT";; esac
+OUT="$(hound verify abc 2>&1)"; case "$OUT" in *"finding id"*) ok "verify abc → usage message, no traceback";; *) no "verify abc: $OUT";; esac
+# 3: GraphQL over GET
+python3 -c "
+import sys; sys.path.insert(0, '$ROOT')
+from hound import shape
+m = shape.is_read('GET', 'https://x.test/graphql?query=mutation%7BdeleteNote(id%3A5)%7D')
+q = shape.is_read('GET', 'https://x.test/graphql?query=%7Bme%7Bid%7D%7D')
+p = shape.is_read('GET', 'https://x.test/api/users/5')
+sys.exit(0 if (not m and q and p) else 1)" && ok "GET GraphQL mutation is not a read; GET queries and plain GETs are" || no "GET graphql is_read"
+# 4: path-limited scope
+python3 -c "
+import sys; sys.path.insert(0, '$ROOT')
+from hound.scope import _match
+ok = _match('acme.com', 'https://acme.com/api/*', '/api/users/5') and _match('acme.com', 'acme.com/api', '/api') \
+     and not _match('acme.com', 'https://acme.com/api/*', '/admin/users/5') and not _match('acme.com', 'acme.com/api/*', '/apix') \
+     and _match('a.acme.com', '*.acme.com', '/anything')
+sys.exit(0 if ok else 1)" && ok "scope 'acme.com/api/*' allows /api/... only" || no "path scope"
+# 9: cache validators never replayed
+python3 -c "
+import sys, json, os; sys.path.insert(0, '$ROOT')
+from hound import net
+r = net.Client(rate=100).send('GET', 'http://127.0.0.1:$PORT/debug/headers', headers={'If-None-Match': 'abc', 'If-Modified-Since': 'x', 'X-Keep': '1'})
+h = json.loads(r['body']); sys.exit(0 if 'if-none-match' not in h and 'if-modified-since' not in h and h.get('x-keep') == '1' else 1)" \
+  && ok "If-None-Match / If-Modified-Since dropped before replay (no empty 304s)" || no "conditional headers replayed"
+# 8: account names
+python3 -c "
+import sys; sys.path.insert(0, '$ROOT')
+from hound.cli import account_from_file as f
+sys.exit(0 if f('/x/alice-20261203-101500.har') == 'alice' and f('admin-alice.har') == 'admin-alice' and f('admin-bob.har') == 'admin-bob' else 1)" \
+  && ok "file → account keeps admin-alice / admin-bob apart; strips only capture timestamps" || no "account names"
+OUT="$(hound capture 'bad name' 2>&1)"; case "$OUT" in *"account names:"*) ok "capture rejects a bad account name";; *) no "capture name: $OUT";; esac
+# 5 + 7: missing folder, and a scope typo that is later fixed
+hound init typo --scope 127.0.0.2 >/dev/null
+OUT="$(HOUND_HARS="$TMP/nowhere" hound hunt 2>&1)"
+case "$OUT" in *Traceback*) no "hunt crashed on a missing folder";; *"does not exist yet"*) ok "hunt on a missing folder explains instead of crashing";; *) no "hunt missing folder: $OUT";; esac
+hound hunt "$TMP/hars" >/dev/null 2>&1
+echo 127.0.0.1 >> "$HOUND_HOME/programs/typo/scope.txt"
+OUT="$(hound hunt "$TMP/hars" 2>&1)"
+case "$OUT" in *"alice.har → alice"*) ok "after fixing a scope typo, the same HAR files import";; *) no "scope-fix reimport: $(printf '%s' "$OUT" | head -3)";; esac
+# 2: setup's certificate step only ever talks to the emulator
+! sed -n '/10. mitmproxy certificate/,/checklist/p' "$ROOT/bin/setup.sh" | grep '"\$ADB" ' | grep -v '"\$ADB" -e ' | grep -q . \
+  && ok "setup: every adb call in the certificate step targets the emulator (-e), never the phone" || no "setup adb without -e"
+# console survives an exception
+OUT="$(printf 'verify abc\nstatus\nexit\n' | python3 -c "
+import sys; sys.path.insert(0, '$ROOT')
+import builtins
+from hound import cli
+cli.cmd_console(None)" 2>&1)"
+case "$OUT" in *"finding id"*"Program"*) ok "console keeps running after a bad command";; *) no "console: $(printf '%s' "$OUT" | tail -3)";; esac
+
 echo
 echo "hound selftest: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

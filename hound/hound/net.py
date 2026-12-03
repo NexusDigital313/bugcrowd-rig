@@ -14,6 +14,9 @@ from . import scope, shape
 RATE = float(os.environ.get("HOUND_RATE", "2"))           # requests per second, per run
 CAP = int(os.environ.get("HOUND_CAP", "300"))             # requests per run
 SAFE = {"GET", "HEAD", "OPTIONS"}
+# never replayed: transport headers, and cache validators that turn a replay into an empty 304
+DROP = {"content-length", "host", "accept-encoding", "connection", "if-none-match", "if-modified-since", "if-match",
+        "if-unmodified-since", "if-range", "range"}
 UA = os.environ.get("HOUND_UA", "hound/0.1 (authorized security testing)")
 
 
@@ -47,8 +50,7 @@ class Client:
             time.sleep(wait)
         self._last = time.time()
         self.sent += 1
-        h = {k: v for k, v in (headers or {}).items() if k.lower() not in ("content-length", "host",
-                                                                             "accept-encoding")}
+        h = {k: v for k, v in (headers or {}).items() if k.lower() not in DROP}
         h.setdefault("User-Agent", UA)
         data = body.encode() if isinstance(body, str) and body else None
         req = urllib.request.Request(url, data=data, method=method, headers=h)

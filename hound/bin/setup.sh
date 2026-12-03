@@ -164,27 +164,27 @@ elif ask "Install mitmproxy's certificate as a system certificate inside the \"$
   boot(){ # boot the emulator writable and wait for it
     run "$EMU" -avd "$AVD" -writable-system -no-snapshot-load -no-boot-anim >/dev/null 2>&1 &
     [ -n "$DRY" ] && return 0
-    "$ADB" wait-for-device
-    until [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done
+    "$ADB" -e wait-for-device
+    until [ "$("$ADB" -e shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done
   }
-  wait_boot(){ [ -n "$DRY" ] && return 0; "$ADB" wait-for-device
-    until [ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done; }
+  wait_boot(){ [ -n "$DRY" ] && return 0; "$ADB" -e wait-for-device
+    until [ "$("$ADB" -e shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done; }
   boot
-  run "$ADB" root; sleep 2
-  run "$ADB" disable-verity          # first remount on a fresh image needs verity off + a reboot
-  run "$ADB" remount
-  run "$ADB" reboot; wait_boot
-  run "$ADB" root; sleep 2
-  run "$ADB" remount
-  run "$ADB" push "$CA" "/system/etc/security/cacerts/$HASH.0"
-  run "$ADB" shell chmod 644 "/system/etc/security/cacerts/$HASH.0"
-  run "$ADB" reboot; wait_boot
-  if [ -n "$DRY" ] || "$ADB" shell ls "/system/etc/security/cacerts/$HASH.0" >/dev/null 2>&1; then
+  run "$ADB" -e root; sleep 2
+  run "$ADB" -e disable-verity          # first remount on a fresh image needs verity off + a reboot
+  run "$ADB" -e remount
+  run "$ADB" -e reboot; wait_boot
+  run "$ADB" -e root; sleep 2
+  run "$ADB" -e remount
+  run "$ADB" -e push "$CA" "/system/etc/security/cacerts/$HASH.0"
+  run "$ADB" -e shell chmod 644 "/system/etc/security/cacerts/$HASH.0"
+  run "$ADB" -e reboot; wait_boot
+  if [ -n "$DRY" ] || "$ADB" -e shell ls "/system/etc/security/cacerts/$HASH.0" >/dev/null 2>&1; then
     echo "$HASH" > "$STATE/android_ca_installed"; good "certificate installed (emulator must always start writable: hound capture does that)"
   else
     warn "the certificate did not stick — run this again; if it keeps failing, tell Claude what the last lines said"
   fi
-  run "$ADB" emu kill
+  run "$ADB" -e emu kill
 fi
 
 # ---------------------------------------------------------------- checklist

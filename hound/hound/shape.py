@@ -42,6 +42,10 @@ def template(method, url, body=None):
         out.append("{%s}" % k if k else s)
     t = "%s %s /%s" % (method.upper(), (p.hostname or "").lower(), "/".join(out))
     op = gql_op(url, body)
+    if not op:
+        q = dict(parse_qsl(p.query))
+        if "query" in q:
+            op = gql_op(url, json.dumps({"query": q["query"], "operationName": q.get("operationName")}))
     if op:
         t += " {%s %s}" % op
     return t
@@ -79,6 +83,10 @@ def is_read(method, url, body=None):
     a persisted query we cannot read)."""
     method = (method or "").upper()
     if method in ("GET", "HEAD", "OPTIONS"):
+        q = dict(parse_qsl(urlsplit(url).query))
+        if "query" in q or "extensions" in q:     # GraphQL over GET: only a readable query is a read
+            op = gql_op(url, json.dumps({"query": q["query"]}) if "query" in q else '{"operationName": "x"}')
+            return bool(op) and op[0] == "query" and "mutation" not in q.get("query", "")
         return True
     op = gql_op(url, body) if method == "POST" else None
     return bool(op) and op[0] == "query" and "mutation" not in _gql_body(body).get("query", "")
