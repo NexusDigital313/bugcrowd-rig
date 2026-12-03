@@ -1,7 +1,9 @@
 """hound — find access-control bugs from your own traffic, hunt what changed, learn from triage.
 
   hound init <program> --scope HOST [--scope HOST ...] [--oos HOST ...]
-  hound hunt <folder>                    the whole loop: import new alice.har/bob.har, test, verify
+  hound setup                            install/check everything, asking before each step
+  hound capture <account> · hound apk <package>   android: record traffic · copy an app to the emulator
+  hound hunt [folder]                    the whole loop: import new alice.har/bob.har, test, verify
   hound use <program>                    select a program
   hound import <file.har> --as <account> traffic captured while logged in as that test account
   hound id [list | set <account> --header 'K: V' --marker VALUE]
@@ -199,7 +201,8 @@ def cmd_hunt(a):
     import hashlib
     con = _con()
     files = []
-    for src in a.paths or ["."]:
+    default = os.path.join(os.environ.get("HOUND_HARS") or os.path.expanduser("~/hars"), db.current() or "")
+    for src in a.paths or [default]:
         src = os.path.expanduser(src)
         files += sorted(glob.glob(os.path.join(src, "*.har"))) if os.path.isdir(src) else [src]
     new = 0
@@ -218,7 +221,7 @@ def cmd_hunt(a):
     if files and not new:
         ui.info("no new HAR files")
     if not files:
-        ui.info("no HAR files in %s" % ", ".join(a.paths or ["."]))
+        ui.info("no HAR files in %s — record some: hound capture alice" % ", ".join(a.paths or [default]))
     ids = db.identities()
     if not any(v.get("headers") for v in ids.values()):
         ui.err("no account has a login yet — save a HAR while logged in (see `hound id` for what is missing)")
@@ -235,6 +238,37 @@ def cmd_hunt(a):
     conf = [r["id"] for r in con.execute("SELECT id FROM findings WHERE status='confirmed' AND outcome IS NULL")]
     if conf:
         ui.good("confirmed: %s → hound report <id>" % ", ".join(map(str, conf)))
+
+
+def cmd_setup(a):
+    """Run bin/setup.sh: installs and checks everything, asking before each step."""
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    os.execvp("bash", ["bash", os.path.join(here, "bin", "setup.sh")])
+
+
+def cmd_capture(a):
+    from . import android
+    name = db.current()
+    if not name:
+        ui.err("no program — hound init <name> --scope <host>")
+        sys.exit(2)
+    try:
+        har, n = android.capture(a.account.lower(), name, say=ui.info, warn=ui.warn)
+    except android.AndroidError as e:
+        ui.err(str(e))
+        sys.exit(1)
+    ui.good("recorded %d requests as %s → %s" % (n, ui.c("bold", a.account.lower()), har))
+    ui.info("next: hound capture <other account>, then: hound hunt")
+
+
+def cmd_apk(a):
+    from . import android
+    try:
+        android.copy_app(a.package, say=ui.info)
+    except android.AndroidError as e:
+        ui.err(str(e))
+        sys.exit(1)
+    ui.good("%s installed on the emulator" % a.package)
 
 
 def cmd_findings(a):
@@ -433,8 +467,15 @@ def main(argv=None):
     p = sp.add_parser("allow-write", help="allow state-changing replays on one endpoint template")
     p.add_argument("template")
     p.set_defaults(fn=cmd_allow_write)
+    sp.add_parser("setup", help="install/check everything (asks before each step)").set_defaults(fn=cmd_setup)
+    p = sp.add_parser("capture", help="android: record the app's traffic as one account")
+    p.add_argument("account")
+    p.set_defaults(fn=cmd_capture)
+    p = sp.add_parser("apk", help="android: copy an app from your USB phone to the emulator")
+    p.add_argument("package")
+    p.set_defaults(fn=cmd_apk)
     p = sp.add_parser("hunt", help="import new HARs in a folder (file name = account), test, verify, report")
-    p.add_argument("paths", nargs="*", help="folder(s) or .har files (default: current folder)")
+    p.add_argument("paths", nargs="*", help="folder(s) or .har files (default: ~/hars/<program>)")
     p.set_defaults(fn=cmd_hunt)
     sp.add_parser("findings", help="list findings").set_defaults(fn=cmd_findings)
     p = sp.add_parser("gaps", help="what to browse next, as which account")

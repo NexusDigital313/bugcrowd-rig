@@ -24,6 +24,24 @@ overstated. So hound:
 5. **Learns from triage.** `hound outcome` records what happened to each report; the pre-submit check
    reads that history per bug class.
 
+## Setup (once, on a Mac)
+```sh
+git clone -b hound --single-branch https://github.com/NexusDigital313/bugcrowd-rig ~/hound-repo
+bash ~/hound-repo/hound/bin/setup.sh      # asks y/n before each step; safe to rerun
+```
+It links `hound`, installs mitmproxy, Java and the Android SDK, creates a rootable "hound" emulator and
+puts mitmproxy's certificate inside it, so app traffic can be recorded. Your phone is never modified.
+
+## Android app
+```sh
+hound init acme --scope api.acme.com
+hound apk com.acme.app        # copy the app from your phone (USB debugging on) to the emulator
+hound capture alice           # use the app as alice in the emulator, press Enter when done
+hound capture bob
+hound hunt                    # reads ~/hars/acme/
+```
+Apps that pin their certificate send nothing through the proxy; capture says so.
+
 ## Use (short)
 ```sh
 hound init acme --scope api.acme.com            # once per program
@@ -69,5 +87,5 @@ Optional: `~/.hound/programs/<p>/brief.md` (program rules, known issues) is read
 - Writes are not tested unless you opt an endpoint in with `hound allow-write`.
 - No chaining yet (IDOR → token → ATO); severity is the floor the evidence supports.
 
-Test: `sh tests/selftest.sh` (49 checks against a deliberately buggy local API, including a trap the
+Test: `sh tests/selftest.sh` (54 checks against a deliberately buggy local API, including a trap the
 control must refute).

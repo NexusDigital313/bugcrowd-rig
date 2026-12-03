@@ -138,6 +138,21 @@ case "$OUT" in *"confirmed: "*) ok "hunt ran authz + verify and lists confirmed 
 OUT="$(hound hunt "$TMP/hars" 2>&1)"
 case "$OUT" in *"no new HAR files"*) ok "second hunt skips files already imported";; *) no "re-imported the same files";; esac
 
+echo "== android: capture + apk (fake adb and mitmdump) =="
+mkdir -p "$TMP/sdk/platform-tools"; ln -s "$HERE/fakes/adb" "$TMP/sdk/platform-tools/adb"
+echo "$TMP/sdk" > "$HOUND_HOME/android_sdk"; echo c8750f0d > "$HOUND_HOME/android_ca_installed"
+export FAKE_LOG="$TMP/adb.log" HOUND_HARS="$TMP/hars-cap"
+OUT="$(echo | PATH="$HERE/fakes:$PATH" hound capture alice 2>&1)"
+ls "$TMP/hars-cap/quick/"alice-*.har >/dev/null 2>&1 && ok "capture wrote ~/hars/<program>/alice-<time>.har" || no "capture: $OUT"
+case "$OUT" in *"recorded 3 requests as alice"*) ok "capture counts what was recorded";; *) no "capture count: $OUT";; esac
+grep -q 'settings put global http_proxy 10.0.2.2:8080' "$FAKE_LOG" && grep -q 'http_proxy :0' "$FAKE_LOG" \
+  && ok "emulator proxy set for the recording and cleared after" || no "proxy not set/cleared"
+OUT="$(hound apk com.acme 2>&1)"
+grep -q 'pull /data/app/com.acme/split_config' "$FAKE_LOG" && grep -q 'install-multiple -r' "$FAKE_LOG" \
+  && ok "apk: pulled base + split APKs from the phone, installed them on the emulator" || no "apk: $OUT"
+OUT="$(hound hunt 2>&1)"
+case "$OUT" in *"alice-"*"→ alice"*) ok "hunt with no folder reads ~/hars/<program>; account from the file name";; *) no "hunt default folder: $(printf '%s' "$OUT" | head -3)";; esac
+
 echo
 echo "hound selftest: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+# fake mitmdump: waits for SIGINT, then writes the HAR named by --set hardump=... (like the real one)
+import json, signal, sys, time
+har = [a.split("=", 1)[1] for a in sys.argv if a.startswith("hardump=")][0]
+def stop(*_):
+    json.dump({"log": {"entries": [{"request": {"method": "GET", "url": "https://api.acme.test/x"}}] * 3}}, open(har, "w"))
+    sys.exit(0)
+signal.signal(signal.SIGINT, stop)
+while True:
+    time.sleep(0.1)

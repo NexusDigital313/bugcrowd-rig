@@ -1,0 +1,10 @@
+#!/bin/sh
+# fake adb for the selftest: one emulator + one USB phone, records what it was asked to do
+echo "$*" >> "$FAKE_LOG"
+case "$*" in
+  devices) printf 'List of devices attached\nemulator-5554\tdevice\nR5CX123\tdevice\n';;
+  *"getprop sys.boot_completed"*) echo 1;;
+  *"pm path"*) printf 'package:/data/app/com.acme/base.apk\npackage:/data/app/com.acme/split_config.arm64_v8a.apk\n';;
+  *pull*) : > "$4";;
+  *) :;;
+esac
